@@ -1,0 +1,175 @@
+# Reusable CI for any Bun repository of the org (called with `uses: <org>/.github/.github/workflows/bun-ci.yml@main`).
+# It installs with a frozen lockfile, then runs the given package.json scripts in order. It never deploys or publishes.
+name: bun-ci
+
+on:
+  workflow_call:
+    inputs:
+      scripts:
+        description: Newline-separated package.json scripts to run, in order.
+        type: string
+        default: |
+          type-check
+          test
+          build
+      working-directory:
+        description: Directory containing package.json and bun.lock.
+        type: string
+        default: .
+      frozen-lockfile:
+        description: Fail when bun.lock is out of date.
+        type: boolean
+        default: true
+      bun-version:
+        description: Bun version to install. The packages use `bun check --no-script`, which needs a Bun newer than 1.4.3 (canary until a stable release has it).
+        type: string
+        default: canary
+      if-present:
+        description: Skip scripts the package does not define instead of failing.
+        type: boolean
+        default: false
+      timeout-minutes:
+        type: number
+        default: 30
+      turbo-cache:
+        description: Cache Turborepo's local task cache and the Next.js build cache between runs (harmless when the repo uses neither).
+        type: boolean
+        default: true
+    secrets:
+      PACKAGES_TOKEN:
+        description: Token with read:packages on the org's GitHub Packages (falls back to the workflow token).
+        required: false
+      TURBO_TOKEN:
+        description: Vercel access token for Turborepo Remote Cache. Optional; without it only the per-run cache below is used.
+        required: false
+      TURBO_TEAM:
+        description: Slug of the Vercel team that owns the Remote Cache.
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN || github.token }}
+      SCRIPTS: ${{ inputs.scripts }}
+      IF_PRESENT: ${{ inputs.if-present }}
+      # Turborepo Remote Cache (shared with every developer machine and every other run). Unset on forks and in repos that
+      # have no secret: turbo then just uses the local cache below. Never printed; GitHub masks secret values in logs.
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+      # One fixed place for turbo's local cache, so the cache step and turbo always agree on it.
+      TURBO_CACHE_DIR: ${{ github.workspace }}/.turbo-cache
+      TURBO_TELEMETRY_DISABLED: '1'
+      NEXT_TELEMETRY_DISABLED: '1'
+      DO_NOT_TRACK: '1'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: ${{ inputs.bun-version }}
+
+      - name: Cache the Bun install cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ inputs.bun-version }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory)) }}
+          restore-keys: |
+            bun-${{ runner.os }}-
+
+      # Turborepo is content-addressed (a task is replayed only when its inputs hash the same), so a cache restored from
+      # another branch or job can never serve a stale result: it only skips work that would produce identical output.
+      # The key is unique per run and job so every run can save; restore-keys pick the newest earlier one.
+      - name: Key for the task caches
+        id: keys
+        if: ${{ inputs.turbo-cache }}
+        shell: bash
+        run: echo "scripts=$(printf '%s' "$SCRIPTS" | sha1sum | cut -c1-10)" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the Turborepo cache
+        id: turbo
+        if: ${{ inputs.turbo-cache }}
+        uses: actions/cache/restore@v4
+        with:
+          path: .turbo-cache
+          key: turbo-${{ runner.os }}-${{ github.ref_name }}-${{ steps.keys.outputs.scripts }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            turbo-${{ runner.os }}-${{ github.ref_name }}-${{ steps.keys.outputs.scripts }}-
+            turbo-${{ runner.os }}-${{ github.ref_name }}-
+            turbo-${{ runner.os }}-
+
+      - name: Restore the Next.js build cache
+        id: next
+        if: ${{ inputs.turbo-cache }}
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ${{ inputs.working-directory }}/.next/cache
+            ${{ inputs.working-directory }}/apps/*/.next/cache
+          key: next-${{ runner.os }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory)) }}-${{ steps.keys.outputs.scripts }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            next-${{ runner.os }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory)) }}-
+            next-${{ runner.os }}-
+
+      - name: Check access to the org packages
+        shell: bash
+        run: |
+          echo "PACKAGES_TOKEN provided to this workflow: ${{ secrets.PACKAGES_TOKEN != '' }}"
+          code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $NODE_AUTH_TOKEN" "https://npm.pkg.github.com/@${{ github.repository_owner }}%2fconfig-typescript" || true)"
+          echo "registry answered $code for @${{ github.repository_owner }}/config-typescript (200 = readable, 403 = token has no access)"
+
+      - name: Turborepo Remote Cache status
+        shell: bash
+        run: |
+          if [ -n "$TURBO_TOKEN" ] && [ -n "$TURBO_TEAM" ]; then
+            code="$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $TURBO_TOKEN" "https://api.vercel.com/v8/artifacts/status?slug=$TURBO_TEAM" || true)"
+            echo "Turborepo Remote Cache: credentials provided, Vercel answered $code (200 = enabled and reachable)"
+          else
+            echo "Turborepo Remote Cache: not configured here (TURBO_TOKEN/TURBO_TEAM missing); using the per-run cache only"
+          fi
+
+      - name: Install
+        run: bun install ${{ inputs.frozen-lockfile && '--frozen-lockfile' || '' }}
+
+      - name: Run scripts
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$SCRIPTS" | while IFS= read -r script; do
+            [ -z "$script" ] && continue
+            echo "::group::bun run $script"
+            # `bun run <name>` falls back to a binary of that name (e.g. /usr/bin/test) when the script is missing,
+            # so check package.json ourselves instead of relying on --if-present.
+            if [ "$IF_PRESENT" = "true" ] && ! jq -e --arg s "$script" '.scripts[$s] // empty' package.json >/dev/null; then
+              echo "skipped: no \"$script\" script"
+            else
+              bun run "$script"
+            fi
+            echo "::endgroup::"
+          done
+
+      # Saved even when a script failed: the tasks that did finish are reusable, so a retry resumes where it stopped.
+      - name: Save the Turborepo cache
+        if: ${{ always() && inputs.turbo-cache && hashFiles('.turbo-cache/**') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: .turbo-cache
+          key: turbo-${{ runner.os }}-${{ github.ref_name }}-${{ steps.keys.outputs.scripts }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Save the Next.js build cache
+        # Only when a Next.js build actually left a cache: saving a path that does not exist is a "Cache save failed" warning.
+        if: ${{ always() && inputs.turbo-cache && hashFiles(format('{0}/.next/cache/**', inputs.working-directory), format('{0}/apps/*/.next/cache/**', inputs.working-directory)) != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ${{ inputs.working-directory }}/.next/cache
+            ${{ inputs.working-directory }}/apps/*/.next/cache
+          key: next-${{ runner.os }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory)) }}-${{ steps.keys.outputs.scripts }}-${{ github.run_id }}-${{ github.run_attempt }}
