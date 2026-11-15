@@ -7,14 +7,15 @@ description: >
   Checkout stays in the caller's job: a local action cannot run before the repo is checked out, and a
   shared one should not decide the ref.
 
-  Used from any repository of the org:
+  Used from any repository of the org (see README.md for the full snippet):
 
-    - uses: actions/checkout@v4
-      with: { fetch-depth: 0 }
     - uses: n0safe-labs/.github/actions/setup-env@main
       with:
         working-directory: apps/web        # optional
-        node-auth-token: ${{ secrets.PACKAGES_TOKEN }}   # optional
+        node-auth-token: <a token with read:packages>   # optional
+
+  Never write an expression in this description: GitHub validates it as an action context, and
+  `secrets` does not exist there.
 
 inputs:
   working-directory:
