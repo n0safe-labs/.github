@@ -1,0 +1,61 @@
+name: setup-rust
+description: >
+  Rust toolchain: install the requested toolchain with optional components and targets, and cache the cargo
+  registry and the build directory. One of the toolchain actions (setup-bun, setup-node, setup-rust).
+
+inputs:
+  toolchain:
+    description: Toolchain to install, e.g. stable, 1.83, nightly.
+    default: stable
+  components:
+    description: Comma-separated rustup components, e.g. clippy,rustfmt.
+    default: ''
+  targets:
+    description: Comma-separated cross-compilation targets.
+    default: ''
+  working-directory:
+    description: Directory holding Cargo.toml.
+    default: .
+  target-dir:
+    description: Cargo target directory, relative to `working-directory`.
+    default: target
+  cache:
+    description: Cache the cargo registry and the target directory.
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: Install the toolchain
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: |
+        set -euo pipefail
+        args=(--profile minimal --toolchain "${{ inputs.toolchain }}")
+        [ -n "${{ inputs.targets }}" ] && args+=(--target "${{ inputs.targets }}")
+        [ -n "${{ inputs.components }}" ] && args+=(--component "${{ inputs.components }}")
+        rustup toolchain install "${args[@]}"
+        rustup default "${{ inputs.toolchain }}"
+        rustc --version
+
+    # Cache both halves: the registry makes `cargo build` skip downloads, the target directory makes it skip
+    # compiling dependencies. The key follows Cargo.lock, so a dependency bump invalidates it.
+    - name: Cache the cargo registry
+      if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+        key: cargo-${{ runner.os }}-${{ inputs.toolchain }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory)) }}
+        restore-keys: |
+          cargo-${{ runner.os }}-${{ inputs.toolchain }}-
+
+    - name: Cache the target directory
+      if: inputs.cache == 'true'
+      uses: actions/cache@v4
+      with:
+        path: ${{ inputs.working-directory }}/${{ inputs.target-dir }}
+        key: target-${{ runner.os }}-${{ inputs.toolchain }}-${{ hashFiles(format('{0}/Cargo.lock', inputs.working-directory)) }}
+        restore-keys: |
+          target-${{ runner.os }}-${{ inputs.toolchain }}-

@@ -1,0 +1,71 @@
+name: setup-node
+description: >
+  Node toolchain for npm, pnpm or yarn: install Node, enable the package manager, cache its store, and
+  install from the lockfile. One of the toolchain actions (setup-bun, setup-node, setup-rust).
+
+inputs:
+  node-version:
+    description: Node version.
+    default: 22
+  package-manager:
+    description: npm, pnpm or yarn. Anything else is treated as npm.
+    default: npm
+  working-directory:
+    description: Directory holding package.json and the lockfile.
+    default: .
+  install:
+    description: Run the install. Turn off for a job that only needs the runtime.
+    default: 'true'
+  frozen-lockfile:
+    description: Install exactly what the lockfile says (npm ci / pnpm ci / yarn --immutable).
+    default: 'true'
+  node-auth-token:
+    description: Token for a private registry, exported as NODE_AUTH_TOKEN.
+    default: ''
+  registry-url:
+    description: Registry for the scope in `scope`, written to .npmrc by actions/setup-node. Empty skips it.
+    default: ''
+  scope:
+    description: npm scope that uses `registry-url` (e.g. @acme).
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+        cache: ${{ inputs.package-manager }}
+        # setup-node rejects a cache path that does not exist, so pick the lockfile of the chosen manager.
+        cache-dependency-path: ${{ inputs.working-directory }}/${{ inputs.package-manager == 'pnpm' && 'pnpm-lock.yaml' || inputs.package-manager == 'yarn' && 'yarn.lock' || 'package-lock.json' }}
+        registry-url: ${{ inputs.registry-url }}
+        scope: ${{ inputs.scope }}
+
+    - name: Enable the package manager
+      if: inputs.package-manager == 'pnpm' || inputs.package-manager == 'yarn'
+      shell: bash
+      run: corepack enable
+
+    - name: Install (npm)
+      if: inputs.install == 'true' && inputs.package-manager == 'npm'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.node-auth-token }}
+      run: ${{ inputs.frozen-lockfile == 'true' && 'npm ci' || 'npm install' }}
+
+    - name: Install (pnpm)
+      if: inputs.install == 'true' && inputs.package-manager == 'pnpm'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.node-auth-token }}
+      run: ${{ inputs.frozen-lockfile == 'true' && 'pnpm install --frozen-lockfile' || 'pnpm install' }}
+
+    - name: Install (yarn)
+      if: inputs.install == 'true' && inputs.package-manager == 'yarn'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.node-auth-token }}
+      run: ${{ inputs.frozen-lockfile == 'true' && 'yarn install --immutable' || 'yarn install' }}

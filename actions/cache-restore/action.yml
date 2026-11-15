@@ -1,0 +1,24 @@
+name: cache-restore
+description: >
+  Restore a cache saved by `save-cache`. The key is derived from `prefix` plus the job and run, so a restore
+  always takes the newest entry of the same prefix and job: turbo, next, a build directory, anything.
+
+inputs:
+  paths:
+    description: Newline-separated paths to restore.
+    default: .turbo-cache
+  prefix:
+    description: Short name that separates unrelated caches (turbo, next, target).
+    default: turbo
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.paths }}
+        # Unique per run so every run can save; restore-keys pick the newest earlier one.
+        key: ${{ inputs.prefix }}-${{ runner.os }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          ${{ inputs.prefix }}-${{ runner.os }}-${{ github.job }}-
+          ${{ inputs.prefix }}-${{ runner.os }}-
