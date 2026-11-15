@@ -1,0 +1,82 @@
+name: setup-env
+description: >
+  Everything repetitive about starting a job: Bun, the base branch that `turbo --filter ...[<base>]`
+  diffs against, the Bun install cache, the locked install, and the Turborepo task cache. Each job
+  composes its own steps on top; nothing about what the job does lives here.
+
+  Checkout stays in the caller's job: a local action cannot run before the repo is checked out, and a
+  shared one should not decide the ref.
+
+  Used from any repository of the org:
+
+    - uses: actions/checkout@v4
+      with: { fetch-depth: 0 }
+    - uses: n0safe-labs/.github/actions/setup-env@main
+      with:
+        working-directory: apps/web        # optional
+        node-auth-token: ${{ secrets.PACKAGES_TOKEN }}   # optional
+
+inputs:
+  working-directory:
+    description: Directory holding package.json and bun.lock.
+    default: .
+  bun-version:
+    description: Bun version to install. `bun check --no-script` needs newer than 1.4.3.
+    default: canary
+  frozen-lockfile:
+    description: Fail when bun.lock is out of date.
+    default: 'true'
+  base-ref:
+    description: >
+      Branch to fetch so `turbo --filter ...[origin/<base>]` can tell what changed. Empty skips the fetch
+      (jobs that always do the same work, like a release).
+    default: main
+  turbo-cache:
+    description: Restore the Turborepo task cache saved by `save-cache`.
+    default: 'true'
+  node-auth-token:
+    description: >
+      Token for the org's GitHub Packages registry, exported as NODE_AUTH_TOKEN during install. Empty when
+      the repository resolves everything locally.
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch the base branch
+      if: inputs.base-ref != ''
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      run: git fetch --no-tags --prune origin "+refs/heads/${{ inputs.base-ref }}:refs/remotes/origin/${{ inputs.base-ref }}"
+
+    - uses: oven-sh/setup-bun@v2
+      with:
+        bun-version: ${{ inputs.bun-version }}
+
+    - name: Cache the Bun install cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.bun/install/cache
+        key: bun-${{ runner.os }}-${{ inputs.bun-version }}-${{ hashFiles(format('{0}/bun.lock', inputs.working-directory)) }}
+        restore-keys: |
+          bun-${{ runner.os }}-${{ inputs.bun-version }}-
+
+    - name: Restore the Turborepo cache
+      if: inputs.turbo-cache == 'true'
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.working-directory }}/.turbo-cache
+        # Unique per run so every run can save; restore-keys pick the newest earlier one. Turbo is
+        # content-addressed, so a restored entry can only replay identical work.
+        key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
+        restore-keys: |
+          turbo-${{ runner.os }}-${{ github.job }}-
+          turbo-${{ runner.os }}-
+
+    - name: Install
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.node-auth-token }}
+        TURBO_CACHE_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}/.turbo-cache
+      run: bun install ${{ inputs.frozen-lockfile == 'true' && '--frozen-lockfile' || '' }}

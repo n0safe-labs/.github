@@ -1,0 +1,19 @@
+name: save-cache
+description: >
+  Save the Turborepo task cache restored by `setup-env`. Use as the last step of a job with
+  `if: always()`: the tasks that did finish are reusable, so a retry resumes where it stopped.
+  A job that never wrote to the cache saves nothing.
+
+inputs:
+  working-directory:
+    description: Directory holding the Turborepo cache.
+    default: .
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/save@v4
+      if: hashFiles(format('{0}/.turbo-cache/**', inputs.working-directory)) != ''
+      with:
+        path: ${{ inputs.working-directory }}/.turbo-cache
+        key: turbo-${{ runner.os }}-${{ github.job }}-${{ github.run_id }}-${{ github.run_attempt }}
