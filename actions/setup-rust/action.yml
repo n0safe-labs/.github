@@ -31,10 +31,10 @@ runs:
       working-directory: ${{ inputs.working-directory }}
       run: |
         set -euo pipefail
-        args=(--profile minimal --toolchain "${{ inputs.toolchain }}")
+        args=(--profile minimal)
         [ -n "${{ inputs.targets }}" ] && args+=(--target "${{ inputs.targets }}")
         [ -n "${{ inputs.components }}" ] && args+=(--component "${{ inputs.components }}")
-        rustup toolchain install "${args[@]}"
+        rustup toolchain install "${{ inputs.toolchain }}" "${args[@]}"
         rustup default "${{ inputs.toolchain }}"
         rustc --version
 
