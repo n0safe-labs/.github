@@ -1,0 +1,19 @@
+name: fetch-base
+description: >
+  Fetch the branch a change is compared against, as `origin/<base>`, so `git diff`, `turbo --filter
+  ...[origin/<base>]` and `changed-paths` have something to compare with. Needs `fetch-depth: 0` at checkout.
+
+  Skip it when the job always does the same work (a release, a deploy).
+
+inputs:
+  base-ref:
+    description: Branch name to fetch. Empty skips the fetch.
+    default: main
+
+runs:
+  using: composite
+  steps:
+    - name: Fetch ${{ inputs.base-ref }}
+      if: inputs.base-ref != ''
+      shell: bash
+      run: git fetch --no-tags --prune origin "+refs/heads/${{ inputs.base-ref }}:refs/remotes/origin/${{ inputs.base-ref }}"

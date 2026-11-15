@@ -1,0 +1,99 @@
+# Reusable CI for a Node repository of the org, whatever its package manager. A thin wrapper over
+# actions/setup-node, so a repository that needs one extra step drops to the action and writes the job itself.
+#
+# Called as: uses: n0safe-labs/.github/.github/workflows/node-ci.yml@main
+#
+# Note there is no turbo here: a plain Node repository has no workspace graph. Pass the commands it needs.
+name: node-ci
+
+on:
+  workflow_call:
+    inputs:
+      commands:
+        description: Newline-separated shell commands to run, in order.
+        type: string
+        default: |
+          npm test
+      node-version:
+        description: Node version.
+        type: string
+        default: '22'
+      package-manager:
+        description: npm, pnpm or yarn.
+        type: string
+        default: npm
+      working-directory:
+        description: Directory containing package.json and the lockfile.
+        type: string
+        default: .
+      frozen-lockfile:
+        description: Install exactly what the lockfile says.
+        type: boolean
+        default: true
+      timeout-minutes:
+        description: Job timeout.
+        type: number
+        default: 30
+      paths:
+        description: >
+          Newline-separated pathspecs. When set, the job only runs if the change touches one of them
+          (e.g. `apps/web/**`). Empty runs on every change.
+        type: string
+        default: ''
+      base-ref:
+        description: Branch `paths` is compared against.
+        type: string
+        default: main
+    secrets:
+      NODE_AUTH_TOKEN:
+        description: Token for a private registry.
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      COMMANDS: ${{ inputs.commands }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: n0safe-labs/.github/actions/fetch-base@main
+        with:
+          base-ref: ${{ inputs.base-ref }}
+
+      - name: Does this change touch the watched paths?
+        id: changed
+        uses: n0safe-labs/.github/actions/changed-paths@main
+        with:
+          base-ref: ${{ inputs.paths != '' && inputs.base-ref || '' }}
+          paths: ${{ inputs.paths }}
+
+      - uses: n0safe-labs/.github/actions/setup-node@main
+        if: steps.changed.outputs.matched == 'true'
+        with:
+          node-version: ${{ inputs.node-version }}
+          package-manager: ${{ inputs.package-manager }}
+          working-directory: ${{ inputs.working-directory }}
+          frozen-lockfile: ${{ inputs.frozen-lockfile }}
+          node-auth-token: ${{ secrets.NODE_AUTH_TOKEN }}
+
+      - name: Run commands
+        if: steps.changed.outputs.matched == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$COMMANDS" | while IFS= read -r command; do
+            [ -z "$command" ] && continue
+            echo "::group::$command"
+            bash -eo pipefail -c "$command"
+            echo "::endgroup::"
+          done

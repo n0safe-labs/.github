@@ -1,0 +1,61 @@
+name: changed-paths
+description: >
+  Does this change touch the given paths? Gate a workflow on a subdirectory instead of running it for the
+  whole repository: `if: steps.changed.outputs.matched == 'true'`.
+
+  Paths are git pathspecs, so `apps/web/**`, `crates/*/src` and `*.toml` all work. Comparisons are
+  three-dot against the fetched base branch (run `fetch-base` first). Without `base-ref` everything matches.
+
+inputs:
+  base-ref:
+    description: Branch to compare against. Empty matches everything.
+    default: main
+  paths:
+    description: Newline-separated pathspecs. Empty matches any change.
+    default: ''
+
+outputs:
+  matched:
+    description: '`true` when the change touches one of the paths.'
+    value: ${{ steps.diff.outputs.matched }}
+  files:
+    description: Newline-separated changed files that matched.
+    value: ${{ steps.diff.outputs.files }}
+
+runs:
+  using: composite
+  steps:
+    - name: Compare against origin/${{ inputs.base-ref }}
+      id: diff
+      shell: bash
+      env:
+        BASE_REF: ${{ inputs.base-ref }}
+        PATHS: ${{ inputs.paths }}
+      run: |
+        set -euo pipefail
+        if [ -z "$BASE_REF" ]; then
+          echo "matched=true" >> "$GITHUB_OUTPUT"
+          echo "no base ref: every change matches"
+          exit 0
+        fi
+
+        args=()
+        while IFS= read -r path; do
+          [ -n "$path" ] && args+=("$path")
+        done <<< "$PATHS"
+
+        files="$(git diff --name-only "origin/${BASE_REF}...HEAD" -- "${args[@]}")"
+
+        if [ -n "$files" ]; then
+          echo "matched=true" >> "$GITHUB_OUTPUT"
+          printf '%s\n' "$files"
+        else
+          echo "matched=false" >> "$GITHUB_OUTPUT"
+          echo "no changed file matches: ${PATHS:-<anything>}"
+        fi
+
+        {
+          echo 'files<<EOF'
+          printf '%s\n' "$files"
+          echo 'EOF'
+        } >> "$GITHUB_OUTPUT"

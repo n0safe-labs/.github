@@ -1,0 +1,88 @@
+# Reusable CI for a Rust repository of the org. A thin wrapper over actions/setup-rust, so a repository that
+# needs one extra step drops to the action and writes the job itself.
+#
+# Called as: uses: n0safe-labs/.github/.github/workflows/rust-ci.yml@main
+name: rust-ci
+
+on:
+  workflow_call:
+    inputs:
+      commands:
+        description: Newline-separated shell commands to run, in order.
+        type: string
+        default: |
+          cargo clippy --all-targets --all-features -- -D warnings
+          cargo test --all-features
+      toolchain:
+        description: Toolchain to install, e.g. stable, 1.83, nightly.
+        type: string
+        default: stable
+      components:
+        description: Comma-separated rustup components, e.g. clippy,rustfmt.
+        type: string
+        default: clippy,rustfmt
+      working-directory:
+        description: Directory containing Cargo.toml.
+        type: string
+        default: .
+      timeout-minutes:
+        description: Job timeout.
+        type: number
+        default: 30
+      paths:
+        description: >
+          Newline-separated pathspecs. When set, the job only runs if the change touches one of them
+          (e.g. `crates/**`). Empty runs on every change.
+        type: string
+        default: ''
+      base-ref:
+        description: Branch `paths` is compared against.
+        type: string
+        default: main
+
+permissions:
+  contents: read
+
+jobs:
+  ci:
+    runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    defaults:
+      run:
+        working-directory: ${{ inputs.working-directory }}
+    env:
+      COMMANDS: ${{ inputs.commands }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: n0safe-labs/.github/actions/fetch-base@main
+        with:
+          base-ref: ${{ inputs.base-ref }}
+
+      - name: Does this change touch the watched paths?
+        id: changed
+        uses: n0safe-labs/.github/actions/changed-paths@main
+        with:
+          base-ref: ${{ inputs.paths != '' && inputs.base-ref || '' }}
+          paths: ${{ inputs.paths }}
+
+      - uses: n0safe-labs/.github/actions/setup-rust@main
+        if: steps.changed.outputs.matched == 'true'
+        with:
+          toolchain: ${{ inputs.toolchain }}
+          components: ${{ inputs.components }}
+          working-directory: ${{ inputs.working-directory }}
+
+      - name: Run commands
+        if: steps.changed.outputs.matched == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          printf '%s\n' "$COMMANDS" | while IFS= read -r command; do
+            [ -z "$command" ] && continue
+            echo "::group::$command"
+            bash -eo pipefail -c "$command"
+            echo "::endgroup::"
+          done
