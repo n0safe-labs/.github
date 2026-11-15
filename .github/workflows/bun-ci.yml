@@ -1,5 +1,9 @@
 # Reusable CI for any Bun repository of the org (called with `uses: <org>/.github/.github/workflows/bun-ci.yml@main`).
 # It installs with a frozen lockfile, then runs the given package.json scripts in order. It never deploys or publishes.
+#
+# CONVENIENCE, NOT THE DEFAULT: a called workflow owns the whole job, so a repository that needs one extra
+# step cannot add it here. Prefer composing the job in the repository from `actions/setup-env` and
+# `actions/save-cache` (see README.md); keep this only for repositories that want no pipeline of their own.
 name: bun-ci
 
 on:
