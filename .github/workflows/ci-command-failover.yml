@@ -1,7 +1,5 @@
-# Blacksmith-first wrapper for a custom CI command.
-# GitHub-hosted fallback runs only if the Blacksmith job never began its first step.
+# One visible task job plus one compact helper job for startup-only fallback and status.
 name: ci-command-failover
-
 on:
   workflow_call:
     inputs:
@@ -9,7 +7,6 @@ on:
         type: string
         required: true
       command-title:
-        description: Human-readable command step name shown in the runner viewer.
         type: string
         default: Run CI command
       working-directory:
@@ -40,7 +37,6 @@ on:
         type: string
         default: ''
       report-only:
-        description: Do not fail the caller if both attempts fail; useful for advisory jobs.
         type: boolean
         default: false
     secrets:
@@ -50,83 +46,88 @@ on:
         required: false
       TURBO_TEAM:
         required: false
-
+  
 permissions:
   contents: read
   packages: read
 
 jobs:
-  blacksmith:
-    name: Primary / Blacksmith
-    uses: $/.github/workflows/ci-command.yml
-    with:
-      command: ${{ inputs.command }}
-      command-title: ${{ inputs.command-title }}
-      working-directory: ${{ inputs.working-directory }}
-      timeout-minutes: ${{ inputs.timeout-minutes }}
-      fetch-depth: ${{ inputs.fetch-depth }}
-      node-version: ${{ inputs.node-version }}
-      bun-version: ${{ inputs.bun-version }}
-      bun-install: ${{ inputs.bun-install }}
-      go-version-file: ${{ inputs.go-version-file }}
-      python-version: ${{ inputs.python-version }}
-      extra-env: ${{ inputs.extra-env }}
-      runner: blacksmith-2vcpu-ubuntu-2604
-      fail-on-error: false
-    secrets:
-      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+  primary:
+    name: ${{ inputs.command-title }} / Blacksmith
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    continue-on-error: true
+    outputs:
+      execution_started: ${{ steps.started.outputs.value || 'false' }}
+      execution_result: ${{ steps.task.outputs.result || 'unknown' }}
+    steps:
+      - name: Runner / Mark started
+        id: started
+        run: echo "value=true" >> "$GITHUB_OUTPUT"
+      - name: CI / Execute task
+        id: task
+        uses: n0safe-labs/.github/actions/run-ci-command@c11276721bf2240002d846e81c7d04cd77c55493
+        with:
+          runner-kind: blacksmith
+          command: ${{ inputs.command }}
+          working-directory: ${{ inputs.working-directory }}
+          fetch-depth: ${{ inputs.fetch-depth }}
+          node-version: ${{ inputs.node-version }}
+          bun-version: ${{ inputs.bun-version }}
+          bun-install: ${{ inputs.bun-install }}
+          go-version-file: ${{ inputs.go-version-file }}
+          python-version: ${{ inputs.python-version }}
+          extra-env: ${{ inputs.extra-env }}
+          packages-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
+          turbo-token: ${{ secrets.TURBO_TOKEN }}
+          turbo-team: ${{ secrets.TURBO_TEAM }}
+        continue-on-error: true
 
-  github:
-    name: Fallback / GitHub-hosted Ubuntu
-    needs: blacksmith
-    if: always() && needs.blacksmith.outputs.execution_started != 'true'
-    uses: $/.github/workflows/ci-command.yml
-    with:
-      command: ${{ inputs.command }}
-      command-title: ${{ inputs.command-title }}
-      working-directory: ${{ inputs.working-directory }}
-      timeout-minutes: ${{ inputs.timeout-minutes }}
-      fetch-depth: ${{ inputs.fetch-depth }}
-      node-version: ${{ inputs.node-version }}
-      bun-version: ${{ inputs.bun-version }}
-      bun-install: ${{ inputs.bun-install }}
-      go-version-file: ${{ inputs.go-version-file }}
-      python-version: ${{ inputs.python-version }}
-      extra-env: ${{ inputs.extra-env }}
-      runner: ubuntu-latest
-      fail-on-error: false
-    secrets:
-      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
-
-  result:
-    name: Result / Aggregate runner outcome
-    needs: [blacksmith, github]
+  finalize:
+    name: Runner / Fallback and final result
+    needs: primary
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
+      - name: Fallback / Execute task on GitHub-hosted
+        id: fallback
+        if: needs.primary.outputs.execution_started != 'true'
+        uses: n0safe-labs/.github/actions/run-ci-command@c11276721bf2240002d846e81c7d04cd77c55493
+        with:
+          runner-kind: github
+          command: ${{ inputs.command }}
+          working-directory: ${{ inputs.working-directory }}
+          fetch-depth: ${{ inputs.fetch-depth }}
+          node-version: ${{ inputs.node-version }}
+          bun-version: ${{ inputs.bun-version }}
+          bun-install: ${{ inputs.bun-install }}
+          go-version-file: ${{ inputs.go-version-file }}
+          python-version: ${{ inputs.python-version }}
+          extra-env: ${{ inputs.extra-env }}
+          packages-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
+          turbo-token: ${{ secrets.TURBO_TOKEN }}
+          turbo-team: ${{ secrets.TURBO_TEAM }}
+        continue-on-error: true
       - name: Result / Accept successful execution
         env:
-          PRIMARY_STARTED: ${{ needs.blacksmith.outputs.execution_started || 'false' }}
-          PRIMARY_RESULT: ${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
-          FALLBACK_STARTED: ${{ needs.github.outputs.execution_started || 'false' }}
-          FALLBACK_RESULT: ${{ needs.github.outputs.execution_result || 'unknown' }}
+          PRIMARY_STARTED: ${{ needs.primary.outputs.execution_started || 'false' }}
+          PRIMARY_RESULT: ${{ needs.primary.outputs.execution_result || 'unknown' }}
+          FALLBACK_RESULT: ${{ steps.fallback.outputs.result || 'not-run' }}
           REPORT_ONLY: ${{ inputs.report-only }}
         run: |
+          set -euo pipefail
           if [ "$PRIMARY_STARTED" = "true" ] && [ "$PRIMARY_RESULT" = "success" ]; then
             echo "Blacksmith completed successfully."
             exit 0
           fi
-          if [ "$PRIMARY_STARTED" != "true" ] && [ "$FALLBACK_STARTED" = "true" ] && [ "$FALLBACK_RESULT" = "success" ]; then
+          if [ "$PRIMARY_STARTED" != "true" ] && [ "$FALLBACK_RESULT" = "success" ]; then
             echo "Blacksmith did not start; GitHub-hosted fallback completed successfully."
             exit 0
           fi
           echo "::warning::CI command did not complete successfully on the primary or eligible fallback runner."
           echo "Blacksmith: started=$PRIMARY_STARTED result=$PRIMARY_RESULT"
-          echo "GitHub: started=$FALLBACK_STARTED result=$FALLBACK_RESULT"
+          echo "GitHub fallback: result=$FALLBACK_RESULT"
           if [ "$REPORT_ONLY" = "true" ]; then
             echo "Advisory job: preserving the report-only behavior."
             exit 0
