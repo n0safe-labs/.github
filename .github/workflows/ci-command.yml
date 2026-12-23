@@ -53,6 +53,10 @@ on:
     secrets:
       PACKAGES_TOKEN:
         required: false
+      TURBO_TOKEN:
+        required: false
+      TURBO_TEAM:
+        required: false
 
 permissions:
   contents: read
@@ -147,6 +151,8 @@ jobs:
         id: command
         env:
           NODE_AUTH_TOKEN: \${{ secrets.PACKAGES_TOKEN || github.token }}
+          TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
         run: \${{ inputs.command }}
 
       - name: Export execution result
