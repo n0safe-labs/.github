@@ -1,0 +1,166 @@
+name: run-bun-ci
+description: Execute Bun verification scripts with checkout, dependency setup and caches encapsulated.
+inputs:
+  runner-kind:
+    required: true
+  scripts:
+    default: |
+      type-check
+      test
+      build
+  working-directory:
+    default: .
+  frozen-lockfile:
+    default: 'true'
+  bun-version:
+    default: canary
+  if-present:
+    default: 'false'
+  turbo-cache:
+    default: 'true'
+  paths:
+    default: ''
+  base-ref:
+    default: main
+  packages-token:
+    default: ''
+  turbo-token:
+    default: ''
+  turbo-team:
+    default: ''
+outputs:
+  execution_started:
+    description: True when the composite action began executing on an allocated runner.
+    value: ${{ steps.started.outputs.value }}
+  result:
+    description: success or failure
+    value: ${{ steps.result.outputs.value }}
+runs:
+  using: composite
+  steps:
+    - name: Runner / Mark started
+      id: started
+      shell: bash
+      run: echo "value=true" >> "$GITHUB_OUTPUT"
+    - name: Source / Checkout (Blacksmith)
+      id: checkout_blacksmith
+      if: inputs.runner-kind == 'blacksmith'
+      uses: useblacksmith/checkout@v1
+      with:
+        fetch-depth: 0
+      continue-on-error: true
+    - name: Source / Checkout (GitHub-hosted)
+      id: checkout_github
+      if: inputs.runner-kind == 'github'
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+      continue-on-error: true
+    - name: Source / Fetch comparison base
+      id: fetch_base
+      uses: n0safe-labs/.github/actions/fetch-base@main
+      with:
+        base-ref: ${{ inputs.base-ref }}
+      continue-on-error: true
+    - name: Change detection / Watched paths
+      id: changed
+      uses: n0safe-labs/.github/actions/changed-paths@main
+      with:
+        base-ref: ${{ inputs.paths != '' && inputs.base-ref || '' }}
+        paths: ${{ inputs.paths }}
+      continue-on-error: true
+    - name: Toolchain / Setup Bun and install dependencies
+      id: setup_bun
+      if: steps.changed.outputs.matched == 'true'
+      uses: n0safe-labs/.github/actions/setup-bun@main
+      with:
+        bun-version: ${{ inputs.bun-version }}
+        working-directory: ${{ inputs.working-directory }}
+        frozen-lockfile: ${{ inputs.frozen-lockfile }}
+        node-auth-token: ${{ inputs.packages-token || github.token }}
+      continue-on-error: true
+    - name: Cache / Restore Turborepo
+      id: restore_turbo
+      if: steps.changed.outputs.matched == 'true' && inputs.turbo-cache == 'true'
+      uses: n0safe-labs/.github/actions/cache-restore@main
+      with:
+        prefix: turbo
+        paths: ${{ inputs.working-directory }}/.turbo-cache
+      continue-on-error: true
+    - name: Cache / Restore Next.js
+      id: restore_next
+      if: steps.changed.outputs.matched == 'true' && inputs.turbo-cache == 'true'
+      uses: n0safe-labs/.github/actions/cache-restore@main
+      with:
+        prefix: next
+        paths: |
+          ${{ inputs.working-directory }}/.next/cache
+          ${{ inputs.working-directory }}/apps/*/.next/cache
+      continue-on-error: true
+    - name: Verification / Package scripts
+      id: run_scripts
+      if: steps.changed.outputs.matched == 'true'
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        SCRIPTS: ${{ inputs.scripts }}
+        IF_PRESENT: ${{ inputs.if-present }}
+        TURBO_TOKEN: ${{ inputs.turbo-token }}
+        TURBO_TEAM: ${{ inputs.turbo-team }}
+        TURBO_CACHE_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}/.turbo-cache
+        TURBO_TELEMETRY_DISABLED: '1'
+        NEXT_TELEMETRY_DISABLED: '1'
+        DO_NOT_TRACK: '1'
+      run: |
+        set -euo pipefail
+        echo "::group::Verification / Bun package scripts"
+        while IFS= read -r script; do
+          [ -z "$script" ] && continue
+          echo "::group::Script / bun run $script"
+          if [ "$IF_PRESENT" = "true" ] && ! jq -e --arg s "$script" '.scripts[$s] // empty' package.json >/dev/null; then
+            echo "skipped: no \"$script\" script"
+            status=0
+          elif bun run "$script"; then
+            status=0
+          else
+            status=$?
+          fi
+          echo "::endgroup::"
+          if [ "$status" -ne 0 ]; then
+            echo "::endgroup::"
+            exit "$status"
+          fi
+        done <<< "$SCRIPTS"
+        echo "::endgroup::"
+      continue-on-error: true
+    - name: Cache / Save Turborepo
+      id: save_turbo
+      if: always() && inputs.turbo-cache == 'true'
+      uses: n0safe-labs/.github/actions/save-cache@main
+      with:
+        prefix: turbo
+        paths: ${{ inputs.working-directory }}/.turbo-cache
+      continue-on-error: true
+    - name: Cache / Save Next.js
+      id: save_next
+      if: always() && inputs.turbo-cache == 'true'
+      uses: n0safe-labs/.github/actions/save-cache@main
+      with:
+        prefix: next
+        paths: |
+          ${{ inputs.working-directory }}/.next/cache
+          ${{ inputs.working-directory }}/apps/*/.next/cache
+      continue-on-error: true
+    - name: Result / Export execution outcome
+      id: result
+      if: always()
+      shell: bash
+      env:
+        STEP_OUTCOMES: ${{ steps.checkout_blacksmith.outcome }},${{ steps.checkout_github.outcome }},${{ steps.fetch_base.outcome }},${{ steps.changed.outcome }},${{ steps.setup_bun.outcome }},${{ steps.restore_turbo.outcome }},${{ steps.restore_next.outcome }},${{ steps.run_scripts.outcome }},${{ steps.save_turbo.outcome }},${{ steps.save_next.outcome }}
+      run: |
+        set -euo pipefail
+        if [[ ",$STEP_OUTCOMES," == *",failure,"* ]]; then
+          echo "value=failure" >> "$GITHUB_OUTPUT"
+        else
+          echo "value=success" >> "$GITHUB_OUTPUT"
+        fi

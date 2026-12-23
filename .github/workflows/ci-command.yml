@@ -1,0 +1,213 @@
+# Reusable single-command job with explicit runner selection and execution diagnostics.
+name: ci-command
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        description: Bash script to execute after checkout and optional tool setup.
+        type: string
+        required: true
+      command-title:
+        description: Human-readable name shown for the command step in the runner viewer.
+        type: string
+        default: Run CI command
+      working-directory:
+        type: string
+        default: .
+      timeout-minutes:
+        type: number
+        default: 30
+      runner:
+        type: string
+        default: blacksmith-2vcpu-ubuntu-2604
+      fail-on-error:
+        description: Restore a failing workflow conclusion when called directly; failover wrappers aggregate the result instead.
+        type: boolean
+        default: true
+      fetch-depth:
+        type: number
+        default: 1
+      node-version:
+        type: string
+        default: ''
+      bun-version:
+        type: string
+        default: ''
+      bun-install:
+        type: boolean
+        default: true
+      go-version-file:
+        type: string
+        default: ''
+      python-version:
+        type: string
+        default: ''
+      extra-env:
+        description: Newline-separated KEY=VALUE pairs exported before the command.
+        type: string
+        default: ''
+    outputs:
+      execution_started:
+        description: True when a runner began executing workflow steps.
+        value: ${{ jobs.execute.outputs.execution_started }}
+      execution_result:
+        description: Result of setup and command execution.
+        value: ${{ jobs.execute.outputs.execution_result }}
+    secrets:
+      PACKAGES_TOKEN:
+        required: false
+      TURBO_TOKEN:
+        required: false
+      TURBO_TEAM:
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  execute:
+    name: Runner / Execute command
+    continue-on-error: true
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    outputs:
+      execution_started: ${{ steps.started.outputs.value }}
+      execution_result: ${{ steps.result.outputs.value }}
+    defaults:
+      run:
+        shell: bash
+        working-directory: ${{ inputs.working-directory }}
+    steps:
+      - name: Runner / Mark started
+        id: started
+        run: echo "value=true" >> "$GITHUB_OUTPUT"
+
+      - name: Source / Checkout (Blacksmith)
+        id: checkout_blacksmith
+        if: inputs.runner == 'blacksmith-2vcpu-ubuntu-2604'
+        uses: useblacksmith/checkout@v1
+        with:
+          fetch-depth: ${{ inputs.fetch-depth }}
+
+      - name: Source / Checkout (GitHub-hosted)
+        id: checkout_github
+        if: inputs.runner != 'blacksmith-2vcpu-ubuntu-2604'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ inputs.fetch-depth }}
+
+      - name: Toolchain / Setup Node.js
+        id: setup_node
+        if: inputs.node-version != ''
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Toolchain / Setup Go
+        id: setup_go
+        if: inputs.go-version-file != ''
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+
+      - name: Toolchain / Setup Python
+        id: setup_python
+        if: inputs.python-version != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Toolchain / Setup Bun and dependencies
+        id: setup_bun
+        if: inputs.bun-version != ''
+        uses: n0safe-labs/.github/actions/setup-bun@main
+        with:
+          bun-version: ${{ inputs.bun-version }}
+          working-directory: ${{ inputs.working-directory }}
+          frozen-lockfile: true
+          install: ${{ inputs.bun-install }}
+          node-auth-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
+
+      - name: Environment / Export additional variables
+        id: export_env
+        if: inputs.extra-env != ''
+        env:
+          EXTRA_ENV: ${{ inputs.extra-env }}
+        run: |
+          set -euo pipefail
+          while IFS= read -r entry; do
+            [ -z "$entry" ] && continue
+            case "$entry" in
+              *=*) ;;
+              *) echo "::error::Invalid extra-env entry (expected KEY=VALUE): $entry"; exit 1 ;;
+            esac
+            key="${entry%%=*}"
+            value="${entry#*=}"
+            if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+              echo "::error::Invalid environment variable name: $key"
+              exit 1
+            fi
+            printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
+          done <<< "$EXTRA_ENV"
+
+      - name: CI / ${{ inputs.command-title }}
+        id: command
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN || github.token }}
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+        run: |
+          set -euo pipefail
+
+          # Commands can use ci_group "Title" command [args...]. It creates a
+          # collapsible, named group and always closes it before returning the
+          # command's exit code, so failed commands do not swallow later logs.
+          ci_group() {
+            local title="$1"
+            shift
+            echo "::group::$title"
+            set +e
+            "$@"
+            local status=$?
+            set -e
+            echo "::endgroup::"
+            return "$status"
+          }
+
+          ${{ inputs.command }}
+
+      - name: Result / Export execution outcome
+        id: result
+        if: always()
+        env:
+          STEP_OUTCOMES: ${{ steps.checkout_blacksmith.outcome }},${{ steps.checkout_github.outcome }},${{ steps.setup_node.outcome }},${{ steps.setup_go.outcome }},${{ steps.setup_python.outcome }},${{ steps.setup_bun.outcome }},${{ steps.export_env.outcome }},${{ steps.command.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ ",$STEP_OUTCOMES," == *",failure,"* ]]; then
+            echo "value=failure" >> "$GITHUB_OUTPUT"
+          else
+            echo "value=success" >> "$GITHUB_OUTPUT"
+          fi
+
+  gate:
+    name: Result / Preserve command outcome
+    needs: execute
+    if: always() && inputs.fail-on-error
+    runs-on: ubuntu-latest
+    steps:
+      - name: Result / Check command outcome
+        env:
+          EXECUTION_STARTED: ${{ needs.execute.outputs.execution_started || 'false' }}
+          EXECUTION_RESULT: ${{ needs.execute.outputs.execution_result || 'unknown' }}
+        run: |
+          if [ "$EXECUTION_STARTED" != "true" ]; then
+            echo "::error::The requested runner never started the command job."
+            exit 1
+          fi
+          if [ "$EXECUTION_RESULT" != "success" ]; then
+            echo "::error::Command setup or execution failed."
+            exit 1
+          fi
+          echo "Command completed successfully."
