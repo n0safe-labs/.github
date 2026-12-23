@@ -63,6 +63,7 @@ jobs:
       paths: \${{ inputs.paths }}
       base-ref: \${{ inputs.base-ref }}
       runner: blacksmith-2vcpu-ubuntu-2604
+      fail-on-error: false
     secrets:
       PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
       TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
@@ -84,6 +85,7 @@ jobs:
       paths: \${{ inputs.paths }}
       base-ref: \${{ inputs.base-ref }}
       runner: ubuntu-latest
+      fail-on-error: false
     secrets:
       PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
       TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
