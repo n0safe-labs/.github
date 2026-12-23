@@ -17,6 +17,10 @@ on:
       runner:
         type: string
         default: blacksmith-2vcpu-ubuntu-2604
+      fail-on-error:
+        description: Restore a failing workflow conclusion when called directly; failover wrappers aggregate the result instead.
+        type: boolean
+        default: true
       fetch-depth:
         type: number
         default: 1
@@ -159,7 +163,7 @@ jobs:
   gate:
     name: Preserve the real command result
     needs: execute
-    if: always()
+    if: always() && inputs.fail-on-error
     runs-on: ubuntu-latest
     steps:
       - name: Fail if the runner never started or command failed
