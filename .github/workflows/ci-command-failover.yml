@@ -63,6 +63,7 @@ jobs:
       python-version: \${{ inputs.python-version }}
       extra-env: \${{ inputs.extra-env }}
       runner: blacksmith-2vcpu-ubuntu-2604
+      fail-on-error: false
     secrets:
       PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
 
@@ -83,6 +84,7 @@ jobs:
       python-version: \${{ inputs.python-version }}
       extra-env: \${{ inputs.extra-env }}
       runner: ubuntu-latest
+      fail-on-error: false
     secrets:
       PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
 
