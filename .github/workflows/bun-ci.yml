@@ -73,6 +73,7 @@ permissions:
 
 jobs:
   ci:
+    name: Runner / Execute Bun scripts
     # Let the workflow finish and export diagnostics; the gate job below restores
     # a failing workflow conclusion for real setup/script failures.
     continue-on-error: true
@@ -96,39 +97,39 @@ jobs:
     steps:
       # First step is the allocation marker. If Blacksmith rejects the job
       # before a runner starts, this output is absent and the wrapper can retry.
-      - name: Mark runner started
+      - name: Runner / Mark started
         id: started
         shell: bash
         run: echo "value=true" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout (Blacksmith)
+      - name: Source / Checkout (Blacksmith)
         id: checkout_blacksmith
         if: inputs.runner == 'blacksmith-2vcpu-ubuntu-2604'
         uses: useblacksmith/checkout@v1
         with:
           fetch-depth: 0
 
-      - name: Checkout (GitHub-hosted)
+      - name: Source / Checkout (GitHub-hosted)
         id: checkout_github
         if: inputs.runner != 'blacksmith-2vcpu-ubuntu-2604'
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
 
-      - name: Fetch comparison base
+      - name: Source / Fetch comparison base
         id: fetch_base
         uses: n0safe-labs/.github/actions/fetch-base@main
         with:
           base-ref: ${{ inputs.base-ref }}
 
-      - name: Does this change touch the watched paths?
+      - name: Change detection / Watched paths
         id: changed
         uses: n0safe-labs/.github/actions/changed-paths@main
         with:
           base-ref: ${{ inputs.paths != '' && inputs.base-ref || '' }}
           paths: ${{ inputs.paths }}
 
-      - name: Setup Bun and install dependencies
+      - name: Toolchain / Setup Bun and install dependencies
         id: setup_bun
         if: steps.changed.outputs.matched == 'true'
         uses: n0safe-labs/.github/actions/setup-bun@main
@@ -138,7 +139,7 @@ jobs:
           frozen-lockfile: ${{ inputs.frozen-lockfile }}
           node-auth-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
 
-      - name: Restore Turborepo cache
+      - name: Cache / Restore Turborepo
         id: restore_turbo
         if: steps.changed.outputs.matched == 'true' && inputs.turbo-cache
         uses: n0safe-labs/.github/actions/cache-restore@main
@@ -146,7 +147,7 @@ jobs:
           prefix: turbo
           paths: ${{ inputs.working-directory }}/.turbo-cache
 
-      - name: Restore Next.js cache
+      - name: Cache / Restore Next.js
         id: restore_next
         if: steps.changed.outputs.matched == 'true' && inputs.turbo-cache
         uses: n0safe-labs/.github/actions/cache-restore@main
@@ -156,26 +157,35 @@ jobs:
             ${{ inputs.working-directory }}/.next/cache
             ${{ inputs.working-directory }}/apps/*/.next/cache
 
-      - name: Run scripts
+      - name: Verification / Package scripts
         id: run_scripts
         if: steps.changed.outputs.matched == 'true'
         shell: bash
         run: |
           set -euo pipefail
+          echo "::group::Verification / Bun package scripts"
           while IFS= read -r script; do
             [ -z "$script" ] && continue
-            echo "::group::bun run $script"
+            echo "::group::Script / bun run $script"
             # bun run can fall back to a binary with the same name when a
             # package.json script is missing, so test the manifest explicitly.
             if [ "$IF_PRESENT" = "true" ] && ! jq -e --arg s "$script" '.scripts[$s] // empty' package.json >/dev/null; then
               echo "skipped: no \"$script\" script"
+              status=0
+            elif bun run "$script"; then
+              status=0
             else
-              bun run "$script"
+              status=$?
             fi
             echo "::endgroup::"
+            if [ "$status" -ne 0 ]; then
+              echo "::endgroup::"
+              exit "$status"
+            fi
           done <<< "$SCRIPTS"
+          echo "::endgroup::"
 
-      - name: Save Turborepo cache
+      - name: Cache / Save Turborepo
         id: save_turbo
         if: always() && inputs.turbo-cache
         uses: n0safe-labs/.github/actions/save-cache@main
@@ -183,7 +193,7 @@ jobs:
           prefix: turbo
           paths: ${{ inputs.working-directory }}/.turbo-cache
 
-      - name: Save Next.js cache
+      - name: Cache / Save Next.js
         id: save_next
         if: always() && inputs.turbo-cache
         uses: n0safe-labs/.github/actions/save-cache@main
@@ -193,7 +203,7 @@ jobs:
             ${{ inputs.working-directory }}/.next/cache
             ${{ inputs.working-directory }}/apps/*/.next/cache
 
-      - name: Export execution result
+      - name: Result / Export execution outcome
         id: result
         if: always()
         shell: bash
@@ -208,12 +218,12 @@ jobs:
           fi
 
   gate:
-    name: Preserve the real CI result
+    name: Result / Preserve Bun CI outcome
     needs: ci
     if: always() && inputs.fail-on-error
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if the runner never started or CI failed
+      - name: Result / Check CI outcome
         env:
           EXECUTION_STARTED: ${{ needs.ci.outputs.execution_started || 'false' }}
           EXECUTION_RESULT: ${{ needs.ci.outputs.execution_result || 'unknown' }}
