@@ -28,12 +28,19 @@ inputs:
   turbo-team:
     default: ''
 outputs:
+  execution-started:
+    description: True when the composite action began executing on an allocated runner.
+    value: ${{ steps.started.outputs.value }}
   result:
     description: success or failure
     value: ${{ steps.result.outputs.value }}
 runs:
   using: composite
   steps:
+    - name: Runner / Mark started
+      id: started
+      shell: bash
+      run: echo "value=true" >> "$GITHUB_OUTPUT"
     - name: Source / Checkout (Blacksmith)
       id: checkout_blacksmith
       if: inputs.runner-kind == 'blacksmith'
