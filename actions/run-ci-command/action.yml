@@ -1,0 +1,141 @@
+name: run-ci-command
+description: Execute one CI command with setup and checkout encapsulated.
+inputs:
+  runner-kind:
+    required: true
+  command:
+    required: true
+  working-directory:
+    default: .
+  fetch-depth:
+    default: '1'
+  node-version:
+    default: ''
+  bun-version:
+    default: ''
+  bun-install:
+    default: 'true'
+  go-version-file:
+    default: ''
+  python-version:
+    default: ''
+  extra-env:
+    default: ''
+  packages-token:
+    default: ''
+  turbo-token:
+    default: ''
+  turbo-team:
+    default: ''
+outputs:
+  result:
+    description: success or failure
+    value: ${{ steps.result.outputs.value }}
+runs:
+  using: composite
+  steps:
+    - name: Source / Checkout (Blacksmith)
+      id: checkout_blacksmith
+      if: inputs.runner-kind == 'blacksmith'
+      uses: useblacksmith/checkout@v1
+      with:
+        fetch-depth: ${{ inputs.fetch-depth }}
+      continue-on-error: true
+    - name: Source / Checkout (GitHub-hosted)
+      id: checkout_github
+      if: inputs.runner-kind == 'github'
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: ${{ inputs.fetch-depth }}
+      continue-on-error: true
+    - name: Toolchain / Setup Node.js
+      id: setup_node
+      if: inputs.node-version != ''
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node-version }}
+      continue-on-error: true
+    - name: Toolchain / Setup Go
+      id: setup_go
+      if: inputs.go-version-file != ''
+      uses: actions/setup-go@v5
+      with:
+        go-version-file: ${{ inputs.go-version-file }}
+      continue-on-error: true
+    - name: Toolchain / Setup Python
+      id: setup_python
+      if: inputs.python-version != ''
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python-version }}
+      continue-on-error: true
+    - name: Toolchain / Setup Bun and dependencies
+      id: setup_bun
+      if: inputs.bun-version != ''
+      uses: n0safe-labs/.github/actions/setup-bun@main
+      with:
+        bun-version: ${{ inputs.bun-version }}
+        working-directory: ${{ inputs.working-directory }}
+        frozen-lockfile: 'true'
+        install: ${{ inputs.bun-install }}
+        node-auth-token: ${{ inputs.packages-token || github.token }}
+      continue-on-error: true
+    - name: Environment / Export additional variables
+      id: export_env
+      if: inputs.extra-env != ''
+      env:
+        EXTRA_ENV: ${{ inputs.extra-env }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        while IFS= read -r entry; do
+          [ -z "$entry" ] && continue
+          case "$entry" in
+            *=*) ;;
+            *) echo "::error::Invalid extra-env entry (expected KEY=VALUE): $entry"; exit 1 ;;
+          esac
+          key="${entry%%=*}"
+          value="${entry#*=}"
+          if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
+            echo "::error::Invalid environment variable name: $key"
+            exit 1
+          fi
+          printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
+        done <<< "$EXTRA_ENV"
+      continue-on-error: true
+    - name: CI / Run command
+      id: command
+      shell: bash
+      working-directory: ${{ inputs.working-directory }}
+      env:
+        NODE_AUTH_TOKEN: ${{ inputs.packages-token || github.token }}
+        TURBO_TOKEN: ${{ inputs.turbo-token }}
+        TURBO_TEAM: ${{ inputs.turbo-team }}
+      run: |
+        set -euo pipefail
+        ci_group() {
+          local title="$1"
+          shift
+          echo "::group::$title"
+          set +e
+          "$@"
+          local status=$?
+          set -e
+          echo "::endgroup::"
+          return "$status"
+        }
+        ${{ inputs.command }}
+      continue-on-error: true
+    - name: Result / Export execution outcome
+      id: result
+      if: always()
+      shell: bash
+      env:
+        STEP_OUTCOMES: ${{ steps.checkout_blacksmith.outcome }},${{ steps.checkout_github.outcome }},${{ steps.setup_node.outcome }},${{ steps.setup_go.outcome }},${{ steps.setup_python.outcome }},${{ steps.setup_bun.outcome }},${{ steps.export_env.outcome }},${{ steps.command.outcome }}
+      run: |
+        set -euo pipefail
+        if [[ ",$STEP_OUTCOMES," == *",failure,"* ]]; then
+          echo "value=failure" >> "$GITHUB_OUTPUT"
+        else
+          echo "value=success" >> "$GITHUB_OUTPUT"
+        fi
