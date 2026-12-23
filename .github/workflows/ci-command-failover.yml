@@ -8,6 +8,10 @@ on:
       command:
         type: string
         required: true
+      command-title:
+        description: Human-readable command step name shown in the runner viewer.
+        type: string
+        default: Run CI command
       working-directory:
         type: string
         default: .
@@ -53,10 +57,11 @@ permissions:
 
 jobs:
   blacksmith:
-    name: Blacksmith attempt
+    name: Primary / Blacksmith
     uses: $/.github/workflows/ci-command.yml
     with:
       command: ${{ inputs.command }}
+      command-title: ${{ inputs.command-title }}
       working-directory: ${{ inputs.working-directory }}
       timeout-minutes: ${{ inputs.timeout-minutes }}
       fetch-depth: ${{ inputs.fetch-depth }}
@@ -74,12 +79,13 @@ jobs:
       TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   github:
-    name: GitHub-hosted fallback
+    name: Fallback / GitHub-hosted Ubuntu
     needs: blacksmith
     if: always() && needs.blacksmith.outputs.execution_started != 'true'
     uses: $/.github/workflows/ci-command.yml
     with:
       command: ${{ inputs.command }}
+      command-title: ${{ inputs.command-title }}
       working-directory: ${{ inputs.working-directory }}
       timeout-minutes: ${{ inputs.timeout-minutes }}
       fetch-depth: ${{ inputs.fetch-depth }}
@@ -97,12 +103,12 @@ jobs:
       TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   result:
-    name: Final command result
+    name: Result / Aggregate runner outcome
     needs: [blacksmith, github]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Accept primary success or successful fallback
+      - name: Result / Accept successful execution
         env:
           PRIMARY_STARTED: ${{ needs.blacksmith.outputs.execution_started || 'false' }}
           PRIMARY_RESULT: ${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
