@@ -29,7 +29,7 @@ inputs:
   turbo-team:
     default: ''
 outputs:
-  execution-started:
+  execution_started:
     description: True when the composite action began executing on an allocated runner.
     value: ${{ steps.started.outputs.value }}
   result:
