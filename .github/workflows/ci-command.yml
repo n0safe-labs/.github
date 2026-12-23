@@ -46,10 +46,10 @@ on:
     outputs:
       execution_started:
         description: True when a runner began executing workflow steps.
-        value: \${{ jobs.execute.outputs.execution_started }}
+        value: ${{ jobs.execute.outputs.execution_started }}
       execution_result:
         description: Result of setup and command execution.
-        value: \${{ jobs.execute.outputs.execution_result }}
+        value: ${{ jobs.execute.outputs.execution_result }}
     secrets:
       PACKAGES_TOKEN:
         required: false
@@ -65,15 +65,15 @@ permissions:
 jobs:
   execute:
     continue-on-error: true
-    runs-on: \${{ inputs.runner }}
-    timeout-minutes: \${{ inputs.timeout-minutes }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
-      execution_started: \${{ steps.started.outputs.value }}
-      execution_result: \${{ steps.result.outputs.value }}
+      execution_started: ${{ steps.started.outputs.value }}
+      execution_result: ${{ steps.result.outputs.value }}
     defaults:
       run:
         shell: bash
-        working-directory: \${{ inputs.working-directory }}
+        working-directory: ${{ inputs.working-directory }}
     steps:
       - name: Mark runner started
         id: started
@@ -84,52 +84,52 @@ jobs:
         if: inputs.runner == 'blacksmith-2vcpu-ubuntu-2604'
         uses: useblacksmith/checkout@v1
         with:
-          fetch-depth: \${{ inputs.fetch-depth }}
+          fetch-depth: ${{ inputs.fetch-depth }}
 
       - name: Checkout (GitHub-hosted)
         id: checkout_github
         if: inputs.runner != 'blacksmith-2vcpu-ubuntu-2604'
         uses: actions/checkout@v4
         with:
-          fetch-depth: \${{ inputs.fetch-depth }}
+          fetch-depth: ${{ inputs.fetch-depth }}
 
       - name: Setup Node.js
         id: setup_node
         if: inputs.node-version != ''
         uses: actions/setup-node@v4
         with:
-          node-version: \${{ inputs.node-version }}
+          node-version: ${{ inputs.node-version }}
 
       - name: Setup Go
         id: setup_go
         if: inputs.go-version-file != ''
         uses: actions/setup-go@v5
         with:
-          go-version-file: \${{ inputs.go-version-file }}
+          go-version-file: ${{ inputs.go-version-file }}
 
       - name: Setup Python
         id: setup_python
         if: inputs.python-version != ''
         uses: actions/setup-python@v5
         with:
-          python-version: \${{ inputs.python-version }}
+          python-version: ${{ inputs.python-version }}
 
       - name: Setup Bun
         id: setup_bun
         if: inputs.bun-version != ''
         uses: n0safe-labs/.github/actions/setup-bun@main
         with:
-          bun-version: \${{ inputs.bun-version }}
-          working-directory: \${{ inputs.working-directory }}
+          bun-version: ${{ inputs.bun-version }}
+          working-directory: ${{ inputs.working-directory }}
           frozen-lockfile: true
-          install: \${{ inputs.bun-install }}
-          node-auth-token: \${{ secrets.PACKAGES_TOKEN || github.token }}
+          install: ${{ inputs.bun-install }}
+          node-auth-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
 
       - name: Export additional environment
         id: export_env
         if: inputs.extra-env != ''
         env:
-          EXTRA_ENV: \${{ inputs.extra-env }}
+          EXTRA_ENV: ${{ inputs.extra-env }}
         run: |
           set -euo pipefail
           while IFS= read -r entry; do
@@ -138,8 +138,8 @@ jobs:
               *=*) ;;
               *) echo "::error::Invalid extra-env entry (expected KEY=VALUE): $entry"; exit 1 ;;
             esac
-            key="\${entry%%=*}"
-            value="\${entry#*=}"
+            key="${entry%%=*}"
+            value="${entry#*=}"
             if [[ ! "$key" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]]; then
               echo "::error::Invalid environment variable name: $key"
               exit 1
@@ -150,16 +150,16 @@ jobs:
       - name: Run command
         id: command
         env:
-          NODE_AUTH_TOKEN: \${{ secrets.PACKAGES_TOKEN || github.token }}
-          TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
-          TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
-        run: \${{ inputs.command }}
+          NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN || github.token }}
+          TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+          TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+        run: ${{ inputs.command }}
 
       - name: Export execution result
         id: result
         if: always()
         env:
-          STEP_OUTCOMES: \${{ steps.checkout_blacksmith.outcome }},\${{ steps.checkout_github.outcome }},\${{ steps.setup_node.outcome }},\${{ steps.setup_go.outcome }},\${{ steps.setup_python.outcome }},\${{ steps.setup_bun.outcome }},\${{ steps.export_env.outcome }},\${{ steps.command.outcome }}
+          STEP_OUTCOMES: ${{ steps.checkout_blacksmith.outcome }},${{ steps.checkout_github.outcome }},${{ steps.setup_node.outcome }},${{ steps.setup_go.outcome }},${{ steps.setup_python.outcome }},${{ steps.setup_bun.outcome }},${{ steps.export_env.outcome }},${{ steps.command.outcome }}
         run: |
           set -euo pipefail
           if [[ ",$STEP_OUTCOMES," == *",failure,"* ]]; then
@@ -176,8 +176,8 @@ jobs:
     steps:
       - name: Fail if the runner never started or command failed
         env:
-          EXECUTION_STARTED: \${{ needs.execute.outputs.execution_started || 'false' }}
-          EXECUTION_RESULT: \${{ needs.execute.outputs.execution_result || 'unknown' }}
+          EXECUTION_STARTED: ${{ needs.execute.outputs.execution_started || 'false' }}
+          EXECUTION_RESULT: ${{ needs.execute.outputs.execution_result || 'unknown' }}
         run: |
           if [ "$EXECUTION_STARTED" != "true" ]; then
             echo "::error::The requested runner never started the command job."
