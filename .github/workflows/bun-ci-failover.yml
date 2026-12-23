@@ -1,0 +1,116 @@
+# Blacksmith-first wrapper for bun-ci.
+# Retry on GitHub-hosted Ubuntu only if the Blacksmith job never reached its
+# first workflow step. A test/lint/build failure after startup is never retried.
+name: bun-ci-failover
+
+on:
+  workflow_call:
+    inputs:
+      scripts:
+        type: string
+        default: |
+          type-check
+          test
+          build
+      working-directory:
+        type: string
+        default: .
+      frozen-lockfile:
+        type: boolean
+        default: true
+      bun-version:
+        type: string
+        default: canary
+      if-present:
+        type: boolean
+        default: false
+      timeout-minutes:
+        type: number
+        default: 30
+      turbo-cache:
+        type: boolean
+        default: true
+      paths:
+        type: string
+        default: ''
+      base-ref:
+        type: string
+        default: main
+    secrets:
+      PACKAGES_TOKEN:
+        required: false
+      TURBO_TOKEN:
+        required: false
+      TURBO_TEAM:
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  blacksmith:
+    name: Blacksmith attempt
+    uses: ./.github/workflows/bun-ci.yml
+    with:
+      scripts: \${{ inputs.scripts }}
+      working-directory: \${{ inputs.working-directory }}
+      frozen-lockfile: \${{ inputs.frozen-lockfile }}
+      bun-version: \${{ inputs.bun-version }}
+      if-present: \${{ inputs.if-present }}
+      timeout-minutes: \${{ inputs.timeout-minutes }}
+      turbo-cache: \${{ inputs.turbo-cache }}
+      paths: \${{ inputs.paths }}
+      base-ref: \${{ inputs.base-ref }}
+      runner: blacksmith-2vcpu-ubuntu-2604
+    secrets:
+      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
+
+  github:
+    name: GitHub-hosted fallback
+    needs: blacksmith
+    if: always() && needs.blacksmith.outputs.execution_started != 'true'
+    uses: ./.github/workflows/bun-ci.yml
+    with:
+      scripts: \${{ inputs.scripts }}
+      working-directory: \${{ inputs.working-directory }}
+      frozen-lockfile: \${{ inputs.frozen-lockfile }}
+      bun-version: \${{ inputs.bun-version }}
+      if-present: \${{ inputs.if-present }}
+      timeout-minutes: \${{ inputs.timeout-minutes }}
+      turbo-cache: \${{ inputs.turbo-cache }}
+      paths: \${{ inputs.paths }}
+      base-ref: \${{ inputs.base-ref }}
+      runner: ubuntu-latest
+    secrets:
+      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
+
+  result:
+    name: Final CI result
+    needs: [blacksmith, github]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Accept primary success or successful fallback
+        env:
+          PRIMARY_STARTED: \${{ needs.blacksmith.outputs.execution_started || 'false' }}
+          PRIMARY_RESULT: \${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
+          FALLBACK_STARTED: \${{ needs.github.outputs.execution_started || 'false' }}
+          FALLBACK_RESULT: \${{ needs.github.outputs.execution_result || 'unknown' }}
+        run: |
+          if [ "$PRIMARY_STARTED" = "true" ] && [ "$PRIMARY_RESULT" = "success" ]; then
+            echo "Blacksmith completed successfully."
+            exit 0
+          fi
+          if [ "$PRIMARY_STARTED" != "true" ] && [ "$FALLBACK_STARTED" = "true" ] && [ "$FALLBACK_RESULT" = "success" ]; then
+            echo "Blacksmith did not start; GitHub-hosted fallback completed successfully."
+            exit 0
+          fi
+          echo "::error::CI did not complete successfully on the primary or eligible fallback runner."
+          echo "Blacksmith: started=$PRIMARY_STARTED result=$PRIMARY_RESULT"
+          echo "GitHub: started=$FALLBACK_STARTED result=$FALLBACK_RESULT"
+          exit 1
