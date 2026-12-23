@@ -54,47 +54,47 @@ permissions:
 jobs:
   blacksmith:
     name: Blacksmith attempt
-    uses: ./.github/workflows/ci-command.yml
+    uses: $/.github/workflows/ci-command.yml
     with:
-      command: \${{ inputs.command }}
-      working-directory: \${{ inputs.working-directory }}
-      timeout-minutes: \${{ inputs.timeout-minutes }}
-      fetch-depth: \${{ inputs.fetch-depth }}
-      node-version: \${{ inputs.node-version }}
-      bun-version: \${{ inputs.bun-version }}
-      bun-install: \${{ inputs.bun-install }}
-      go-version-file: \${{ inputs.go-version-file }}
-      python-version: \${{ inputs.python-version }}
-      extra-env: \${{ inputs.extra-env }}
+      command: ${{ inputs.command }}
+      working-directory: ${{ inputs.working-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      fetch-depth: ${{ inputs.fetch-depth }}
+      node-version: ${{ inputs.node-version }}
+      bun-version: ${{ inputs.bun-version }}
+      bun-install: ${{ inputs.bun-install }}
+      go-version-file: ${{ inputs.go-version-file }}
+      python-version: ${{ inputs.python-version }}
+      extra-env: ${{ inputs.extra-env }}
       runner: blacksmith-2vcpu-ubuntu-2604
       fail-on-error: false
     secrets:
-      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   github:
     name: GitHub-hosted fallback
     needs: blacksmith
     if: always() && needs.blacksmith.outputs.execution_started != 'true'
-    uses: ./.github/workflows/ci-command.yml
+    uses: $/.github/workflows/ci-command.yml
     with:
-      command: \${{ inputs.command }}
-      working-directory: \${{ inputs.working-directory }}
-      timeout-minutes: \${{ inputs.timeout-minutes }}
-      fetch-depth: \${{ inputs.fetch-depth }}
-      node-version: \${{ inputs.node-version }}
-      bun-version: \${{ inputs.bun-version }}
-      bun-install: \${{ inputs.bun-install }}
-      go-version-file: \${{ inputs.go-version-file }}
-      python-version: \${{ inputs.python-version }}
-      extra-env: \${{ inputs.extra-env }}
+      command: ${{ inputs.command }}
+      working-directory: ${{ inputs.working-directory }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      fetch-depth: ${{ inputs.fetch-depth }}
+      node-version: ${{ inputs.node-version }}
+      bun-version: ${{ inputs.bun-version }}
+      bun-install: ${{ inputs.bun-install }}
+      go-version-file: ${{ inputs.go-version-file }}
+      python-version: ${{ inputs.python-version }}
+      extra-env: ${{ inputs.extra-env }}
       runner: ubuntu-latest
       fail-on-error: false
     secrets:
-      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   result:
     name: Final command result
@@ -104,11 +104,11 @@ jobs:
     steps:
       - name: Accept primary success or successful fallback
         env:
-          PRIMARY_STARTED: \${{ needs.blacksmith.outputs.execution_started || 'false' }}
-          PRIMARY_RESULT: \${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
-          FALLBACK_STARTED: \${{ needs.github.outputs.execution_started || 'false' }}
-          FALLBACK_RESULT: \${{ needs.github.outputs.execution_result || 'unknown' }}
-          REPORT_ONLY: \${{ inputs.report-only }}
+          PRIMARY_STARTED: ${{ needs.blacksmith.outputs.execution_started || 'false' }}
+          PRIMARY_RESULT: ${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
+          FALLBACK_STARTED: ${{ needs.github.outputs.execution_started || 'false' }}
+          FALLBACK_RESULT: ${{ needs.github.outputs.execution_result || 'unknown' }}
+          REPORT_ONLY: ${{ inputs.report-only }}
         run: |
           if [ "$PRIMARY_STARTED" = "true" ] && [ "$PRIMARY_RESULT" = "success" ]; then
             echo "Blacksmith completed successfully."
