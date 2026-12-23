@@ -42,6 +42,10 @@ on:
     secrets:
       PACKAGES_TOKEN:
         required: false
+      TURBO_TOKEN:
+        required: false
+      TURBO_TEAM:
+        required: false
 
 permissions:
   contents: read
@@ -66,6 +70,8 @@ jobs:
       fail-on-error: false
     secrets:
       PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
 
   github:
     name: GitHub-hosted fallback
@@ -87,6 +93,8 @@ jobs:
       fail-on-error: false
     secrets:
       PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
 
   result:
     name: Final command result
