@@ -1,8 +1,5 @@
-# Blacksmith-first wrapper for bun-ci.
-# Retry on GitHub-hosted Ubuntu only if the Blacksmith job never reached its
-# first workflow step. A test/lint/build failure after startup is never retried.
+# One visible Bun task job plus one compact startup-fallback/result helper.
 name: bun-ci-failover
-
 on:
   workflow_call:
     inputs:
@@ -49,70 +46,77 @@ permissions:
   packages: read
 
 jobs:
-  blacksmith:
-    name: Primary / Blacksmith
-    uses: $/.github/workflows/bun-ci.yml
-    with:
-      scripts: ${{ inputs.scripts }}
-      working-directory: ${{ inputs.working-directory }}
-      frozen-lockfile: ${{ inputs.frozen-lockfile }}
-      bun-version: ${{ inputs.bun-version }}
-      if-present: ${{ inputs.if-present }}
-      timeout-minutes: ${{ inputs.timeout-minutes }}
-      turbo-cache: ${{ inputs.turbo-cache }}
-      paths: ${{ inputs.paths }}
-      base-ref: ${{ inputs.base-ref }}
-      runner: blacksmith-2vcpu-ubuntu-2604
-      fail-on-error: false
-    secrets:
-      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+  primary:
+    name: Bun verification / Blacksmith
+    runs-on: blacksmith-2vcpu-ubuntu-2604
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    continue-on-error: true
+    outputs:
+      execution_started: ${{ steps.started.outputs.value || 'false' }}
+      execution_result: ${{ steps.task.outputs.result || 'unknown' }}
+    steps:
+      - name: Runner / Mark started
+        id: started
+        run: echo "value=true" >> "$GITHUB_OUTPUT"
+      - name: Verification / Execute Bun scripts
+        id: task
+        uses: n0safe-labs/.github/actions/run-bun-ci@8e840473349497372188b4b3ba8aa56906d71474
+        with:
+          runner-kind: blacksmith
+          scripts: ${{ inputs.scripts }}
+          working-directory: ${{ inputs.working-directory }}
+          frozen-lockfile: ${{ inputs.frozen-lockfile }}
+          bun-version: ${{ inputs.bun-version }}
+          if-present: ${{ inputs.if-present }}
+          turbo-cache: ${{ inputs.turbo-cache }}
+          paths: ${{ inputs.paths }}
+          base-ref: ${{ inputs.base-ref }}
+          packages-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
+          turbo-token: ${{ secrets.TURBO_TOKEN }}
+          turbo-team: ${{ secrets.TURBO_TEAM }}
+        continue-on-error: true
 
-  github:
-    name: Fallback / GitHub-hosted Ubuntu
-    needs: blacksmith
-    if: always() && needs.blacksmith.outputs.execution_started != 'true'
-    uses: $/.github/workflows/bun-ci.yml
-    with:
-      scripts: ${{ inputs.scripts }}
-      working-directory: ${{ inputs.working-directory }}
-      frozen-lockfile: ${{ inputs.frozen-lockfile }}
-      bun-version: ${{ inputs.bun-version }}
-      if-present: ${{ inputs.if-present }}
-      timeout-minutes: ${{ inputs.timeout-minutes }}
-      turbo-cache: ${{ inputs.turbo-cache }}
-      paths: ${{ inputs.paths }}
-      base-ref: ${{ inputs.base-ref }}
-      runner: ubuntu-latest
-      fail-on-error: false
-    secrets:
-      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
-
-  result:
-    name: Result / Aggregate runner outcome
-    needs: [blacksmith, github]
+  finalize:
+    name: Runner / Fallback and final result
+    needs: primary
     if: always()
     runs-on: ubuntu-latest
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     steps:
+      - name: Fallback / Execute Bun scripts on GitHub-hosted
+        id: fallback
+        if: needs.primary.outputs.execution_started != 'true'
+        uses: n0safe-labs/.github/actions/run-bun-ci@8e840473349497372188b4b3ba8aa56906d71474
+        with:
+          runner-kind: github
+          scripts: ${{ inputs.scripts }}
+          working-directory: ${{ inputs.working-directory }}
+          frozen-lockfile: ${{ inputs.frozen-lockfile }}
+          bun-version: ${{ inputs.bun-version }}
+          if-present: ${{ inputs.if-present }}
+          turbo-cache: ${{ inputs.turbo-cache }}
+          paths: ${{ inputs.paths }}
+          base-ref: ${{ inputs.base-ref }}
+          packages-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
+          turbo-token: ${{ secrets.TURBO_TOKEN }}
+          turbo-team: ${{ secrets.TURBO_TEAM }}
+        continue-on-error: true
       - name: Result / Accept successful execution
         env:
-          PRIMARY_STARTED: ${{ needs.blacksmith.outputs.execution_started || 'false' }}
-          PRIMARY_RESULT: ${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
-          FALLBACK_STARTED: ${{ needs.github.outputs.execution_started || 'false' }}
-          FALLBACK_RESULT: ${{ needs.github.outputs.execution_result || 'unknown' }}
+          PRIMARY_STARTED: ${{ needs.primary.outputs.execution_started || 'false' }}
+          PRIMARY_RESULT: ${{ needs.primary.outputs.execution_result || 'unknown' }}
+          FALLBACK_RESULT: ${{ steps.fallback.outputs.result || 'not-run' }}
         run: |
+          set -euo pipefail
           if [ "$PRIMARY_STARTED" = "true" ] && [ "$PRIMARY_RESULT" = "success" ]; then
             echo "Blacksmith completed successfully."
             exit 0
           fi
-          if [ "$PRIMARY_STARTED" != "true" ] && [ "$FALLBACK_STARTED" = "true" ] && [ "$FALLBACK_RESULT" = "success" ]; then
+          if [ "$PRIMARY_STARTED" != "true" ] && [ "$FALLBACK_RESULT" = "success" ]; then
             echo "Blacksmith did not start; GitHub-hosted fallback completed successfully."
             exit 0
           fi
           echo "::error::CI did not complete successfully on the primary or eligible fallback runner."
           echo "Blacksmith: started=$PRIMARY_STARTED result=$PRIMARY_RESULT"
-          echo "GitHub: started=$FALLBACK_STARTED result=$FALLBACK_RESULT"
+          echo "GitHub fallback: result=$FALLBACK_RESULT"
           exit 1
