@@ -145,6 +145,8 @@ jobs:
 
       - name: Run command
         id: command
+        env:
+          NODE_AUTH_TOKEN: \${{ secrets.PACKAGES_TOKEN || github.token }}
         run: \${{ inputs.command }}
 
       - name: Export execution result
