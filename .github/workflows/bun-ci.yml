@@ -48,6 +48,10 @@ on:
         description: Runner label. Normally set by bun-ci-failover.yml.
         type: string
         default: blacksmith-2vcpu-ubuntu-2604
+      fail-on-error:
+        description: Restore a failing workflow conclusion when called directly; the failover wrapper disables this and aggregates the result itself.
+        type: boolean
+        default: true
     outputs:
       execution_started:
         description: True when a runner began executing workflow steps.
@@ -206,7 +210,7 @@ jobs:
   gate:
     name: Preserve the real CI result
     needs: ci
-    if: always()
+    if: always() && inputs.fail-on-error
     runs-on: ubuntu-latest
     steps:
       - name: Fail if the runner never started or CI failed
