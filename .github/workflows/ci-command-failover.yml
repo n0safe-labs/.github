@@ -1,0 +1,118 @@
+# Blacksmith-first wrapper for a custom CI command.
+# GitHub-hosted fallback runs only if the Blacksmith job never began its first step.
+name: ci-command-failover
+
+on:
+  workflow_call:
+    inputs:
+      command:
+        type: string
+        required: true
+      working-directory:
+        type: string
+        default: .
+      timeout-minutes:
+        type: number
+        default: 30
+      fetch-depth:
+        type: number
+        default: 1
+      node-version:
+        type: string
+        default: ''
+      bun-version:
+        type: string
+        default: ''
+      bun-install:
+        type: boolean
+        default: true
+      go-version-file:
+        type: string
+        default: ''
+      python-version:
+        type: string
+        default: ''
+      extra-env:
+        type: string
+        default: ''
+      report-only:
+        description: Do not fail the caller if both attempts fail; useful for advisory jobs.
+        type: boolean
+        default: false
+    secrets:
+      PACKAGES_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  blacksmith:
+    name: Blacksmith attempt
+    uses: ./.github/workflows/ci-command.yml
+    with:
+      command: \${{ inputs.command }}
+      working-directory: \${{ inputs.working-directory }}
+      timeout-minutes: \${{ inputs.timeout-minutes }}
+      fetch-depth: \${{ inputs.fetch-depth }}
+      node-version: \${{ inputs.node-version }}
+      bun-version: \${{ inputs.bun-version }}
+      bun-install: \${{ inputs.bun-install }}
+      go-version-file: \${{ inputs.go-version-file }}
+      python-version: \${{ inputs.python-version }}
+      extra-env: \${{ inputs.extra-env }}
+      runner: blacksmith-2vcpu-ubuntu-2604
+    secrets:
+      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
+
+  github:
+    name: GitHub-hosted fallback
+    needs: blacksmith
+    if: always() && needs.blacksmith.outputs.execution_started != 'true'
+    uses: ./.github/workflows/ci-command.yml
+    with:
+      command: \${{ inputs.command }}
+      working-directory: \${{ inputs.working-directory }}
+      timeout-minutes: \${{ inputs.timeout-minutes }}
+      fetch-depth: \${{ inputs.fetch-depth }}
+      node-version: \${{ inputs.node-version }}
+      bun-version: \${{ inputs.bun-version }}
+      bun-install: \${{ inputs.bun-install }}
+      go-version-file: \${{ inputs.go-version-file }}
+      python-version: \${{ inputs.python-version }}
+      extra-env: \${{ inputs.extra-env }}
+      runner: ubuntu-latest
+    secrets:
+      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
+
+  result:
+    name: Final command result
+    needs: [blacksmith, github]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Accept primary success or successful fallback
+        env:
+          PRIMARY_STARTED: \${{ needs.blacksmith.outputs.execution_started || 'false' }}
+          PRIMARY_RESULT: \${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
+          FALLBACK_STARTED: \${{ needs.github.outputs.execution_started || 'false' }}
+          FALLBACK_RESULT: \${{ needs.github.outputs.execution_result || 'unknown' }}
+          REPORT_ONLY: \${{ inputs.report-only }}
+        run: |
+          if [ "$PRIMARY_STARTED" = "true" ] && [ "$PRIMARY_RESULT" = "success" ]; then
+            echo "Blacksmith completed successfully."
+            exit 0
+          fi
+          if [ "$PRIMARY_STARTED" != "true" ] && [ "$FALLBACK_STARTED" = "true" ] && [ "$FALLBACK_RESULT" = "success" ]; then
+            echo "Blacksmith did not start; GitHub-hosted fallback completed successfully."
+            exit 0
+          fi
+          echo "::warning::CI command did not complete successfully on the primary or eligible fallback runner."
+          echo "Blacksmith: started=$PRIMARY_STARTED result=$PRIMARY_RESULT"
+          echo "GitHub: started=$FALLBACK_STARTED result=$FALLBACK_RESULT"
+          if [ "$REPORT_ONLY" = "true" ]; then
+            echo "Advisory job: preserving the report-only behavior."
+            exit 0
+          fi
+          exit 1
