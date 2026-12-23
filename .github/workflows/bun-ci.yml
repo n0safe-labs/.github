@@ -55,10 +55,10 @@ on:
     outputs:
       execution_started:
         description: True when a runner began executing workflow steps.
-        value: \${{ jobs.ci.outputs.execution_started }}
+        value: ${{ jobs.ci.outputs.execution_started }}
       execution_result:
         description: Result of the actual CI scripts and setup steps.
-        value: \${{ jobs.ci.outputs.execution_result }}
+        value: ${{ jobs.ci.outputs.execution_result }}
     secrets:
       PACKAGES_TOKEN:
         required: false
@@ -76,20 +76,20 @@ jobs:
     # Let the workflow finish and export diagnostics; the gate job below restores
     # a failing workflow conclusion for real setup/script failures.
     continue-on-error: true
-    runs-on: \${{ inputs.runner }}
-    timeout-minutes: \${{ inputs.timeout-minutes }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: ${{ inputs.timeout-minutes }}
     outputs:
-      execution_started: \${{ steps.started.outputs.value }}
-      execution_result: \${{ steps.result.outputs.value }}
+      execution_started: ${{ steps.started.outputs.value }}
+      execution_result: ${{ steps.result.outputs.value }}
     defaults:
       run:
-        working-directory: \${{ inputs.working-directory }}
+        working-directory: ${{ inputs.working-directory }}
     env:
-      SCRIPTS: \${{ inputs.scripts }}
-      IF_PRESENT: \${{ inputs.if-present }}
-      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
-      TURBO_CACHE_DIR: \${{ github.workspace }}/\${{ inputs.working-directory }}/.turbo-cache
+      SCRIPTS: ${{ inputs.scripts }}
+      IF_PRESENT: ${{ inputs.if-present }}
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
+      TURBO_CACHE_DIR: ${{ github.workspace }}/${{ inputs.working-directory }}/.turbo-cache
       TURBO_TELEMETRY_DISABLED: '1'
       NEXT_TELEMETRY_DISABLED: '1'
       DO_NOT_TRACK: '1'
@@ -119,24 +119,24 @@ jobs:
         id: fetch_base
         uses: n0safe-labs/.github/actions/fetch-base@main
         with:
-          base-ref: \${{ inputs.base-ref }}
+          base-ref: ${{ inputs.base-ref }}
 
       - name: Does this change touch the watched paths?
         id: changed
         uses: n0safe-labs/.github/actions/changed-paths@main
         with:
-          base-ref: \${{ inputs.paths != '' && inputs.base-ref || '' }}
-          paths: \${{ inputs.paths }}
+          base-ref: ${{ inputs.paths != '' && inputs.base-ref || '' }}
+          paths: ${{ inputs.paths }}
 
       - name: Setup Bun and install dependencies
         id: setup_bun
         if: steps.changed.outputs.matched == 'true'
         uses: n0safe-labs/.github/actions/setup-bun@main
         with:
-          bun-version: \${{ inputs.bun-version }}
-          working-directory: \${{ inputs.working-directory }}
-          frozen-lockfile: \${{ inputs.frozen-lockfile }}
-          node-auth-token: \${{ secrets.PACKAGES_TOKEN || github.token }}
+          bun-version: ${{ inputs.bun-version }}
+          working-directory: ${{ inputs.working-directory }}
+          frozen-lockfile: ${{ inputs.frozen-lockfile }}
+          node-auth-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
 
       - name: Restore Turborepo cache
         id: restore_turbo
@@ -144,7 +144,7 @@ jobs:
         uses: n0safe-labs/.github/actions/cache-restore@main
         with:
           prefix: turbo
-          paths: \${{ inputs.working-directory }}/.turbo-cache
+          paths: ${{ inputs.working-directory }}/.turbo-cache
 
       - name: Restore Next.js cache
         id: restore_next
@@ -153,8 +153,8 @@ jobs:
         with:
           prefix: next
           paths: |
-            \${{ inputs.working-directory }}/.next/cache
-            \${{ inputs.working-directory }}/apps/*/.next/cache
+            ${{ inputs.working-directory }}/.next/cache
+            ${{ inputs.working-directory }}/apps/*/.next/cache
 
       - name: Run scripts
         id: run_scripts
@@ -181,7 +181,7 @@ jobs:
         uses: n0safe-labs/.github/actions/save-cache@main
         with:
           prefix: turbo
-          paths: \${{ inputs.working-directory }}/.turbo-cache
+          paths: ${{ inputs.working-directory }}/.turbo-cache
 
       - name: Save Next.js cache
         id: save_next
@@ -190,15 +190,15 @@ jobs:
         with:
           prefix: next
           paths: |
-            \${{ inputs.working-directory }}/.next/cache
-            \${{ inputs.working-directory }}/apps/*/.next/cache
+            ${{ inputs.working-directory }}/.next/cache
+            ${{ inputs.working-directory }}/apps/*/.next/cache
 
       - name: Export execution result
         id: result
         if: always()
         shell: bash
         env:
-          STEP_OUTCOMES: \${{ steps.checkout_blacksmith.outcome }},\${{ steps.checkout_github.outcome }},\${{ steps.fetch_base.outcome }},\${{ steps.changed.outcome }},\${{ steps.setup_bun.outcome }},\${{ steps.restore_turbo.outcome }},\${{ steps.restore_next.outcome }},\${{ steps.run_scripts.outcome }},\${{ steps.save_turbo.outcome }},\${{ steps.save_next.outcome }}
+          STEP_OUTCOMES: ${{ steps.checkout_blacksmith.outcome }},${{ steps.checkout_github.outcome }},${{ steps.fetch_base.outcome }},${{ steps.changed.outcome }},${{ steps.setup_bun.outcome }},${{ steps.restore_turbo.outcome }},${{ steps.restore_next.outcome }},${{ steps.run_scripts.outcome }},${{ steps.save_turbo.outcome }},${{ steps.save_next.outcome }}
         run: |
           set -euo pipefail
           if [[ ",$STEP_OUTCOMES," == *",failure,"* ]]; then
@@ -215,8 +215,8 @@ jobs:
     steps:
       - name: Fail if the runner never started or CI failed
         env:
-          EXECUTION_STARTED: \${{ needs.ci.outputs.execution_started || 'false' }}
-          EXECUTION_RESULT: \${{ needs.ci.outputs.execution_result || 'unknown' }}
+          EXECUTION_STARTED: ${{ needs.ci.outputs.execution_started || 'false' }}
+          EXECUTION_RESULT: ${{ needs.ci.outputs.execution_result || 'unknown' }}
         run: |
           if [ "$EXECUTION_STARTED" != "true" ]; then
             echo "::error::The requested runner never started the CI job."
