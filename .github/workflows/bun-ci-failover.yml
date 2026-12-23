@@ -50,7 +50,7 @@ permissions:
 
 jobs:
   blacksmith:
-    name: Blacksmith attempt
+    name: Primary / Blacksmith
     uses: $/.github/workflows/bun-ci.yml
     with:
       scripts: ${{ inputs.scripts }}
@@ -70,7 +70,7 @@ jobs:
       TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   github:
-    name: GitHub-hosted fallback
+    name: Fallback / GitHub-hosted Ubuntu
     needs: blacksmith
     if: always() && needs.blacksmith.outputs.execution_started != 'true'
     uses: $/.github/workflows/bun-ci.yml
@@ -92,12 +92,12 @@ jobs:
       TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   result:
-    name: Final CI result
+    name: Result / Aggregate runner outcome
     needs: [blacksmith, github]
     if: always()
     runs-on: ubuntu-latest
     steps:
-      - name: Accept primary success or successful fallback
+      - name: Result / Accept successful execution
         env:
           PRIMARY_STARTED: ${{ needs.blacksmith.outputs.execution_started || 'false' }}
           PRIMARY_RESULT: ${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
