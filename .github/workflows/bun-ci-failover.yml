@@ -51,45 +51,45 @@ permissions:
 jobs:
   blacksmith:
     name: Blacksmith attempt
-    uses: ./.github/workflows/bun-ci.yml
+    uses: $/.github/workflows/bun-ci.yml
     with:
-      scripts: \${{ inputs.scripts }}
-      working-directory: \${{ inputs.working-directory }}
-      frozen-lockfile: \${{ inputs.frozen-lockfile }}
-      bun-version: \${{ inputs.bun-version }}
-      if-present: \${{ inputs.if-present }}
-      timeout-minutes: \${{ inputs.timeout-minutes }}
-      turbo-cache: \${{ inputs.turbo-cache }}
-      paths: \${{ inputs.paths }}
-      base-ref: \${{ inputs.base-ref }}
+      scripts: ${{ inputs.scripts }}
+      working-directory: ${{ inputs.working-directory }}
+      frozen-lockfile: ${{ inputs.frozen-lockfile }}
+      bun-version: ${{ inputs.bun-version }}
+      if-present: ${{ inputs.if-present }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      turbo-cache: ${{ inputs.turbo-cache }}
+      paths: ${{ inputs.paths }}
+      base-ref: ${{ inputs.base-ref }}
       runner: blacksmith-2vcpu-ubuntu-2604
       fail-on-error: false
     secrets:
-      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   github:
     name: GitHub-hosted fallback
     needs: blacksmith
     if: always() && needs.blacksmith.outputs.execution_started != 'true'
-    uses: ./.github/workflows/bun-ci.yml
+    uses: $/.github/workflows/bun-ci.yml
     with:
-      scripts: \${{ inputs.scripts }}
-      working-directory: \${{ inputs.working-directory }}
-      frozen-lockfile: \${{ inputs.frozen-lockfile }}
-      bun-version: \${{ inputs.bun-version }}
-      if-present: \${{ inputs.if-present }}
-      timeout-minutes: \${{ inputs.timeout-minutes }}
-      turbo-cache: \${{ inputs.turbo-cache }}
-      paths: \${{ inputs.paths }}
-      base-ref: \${{ inputs.base-ref }}
+      scripts: ${{ inputs.scripts }}
+      working-directory: ${{ inputs.working-directory }}
+      frozen-lockfile: ${{ inputs.frozen-lockfile }}
+      bun-version: ${{ inputs.bun-version }}
+      if-present: ${{ inputs.if-present }}
+      timeout-minutes: ${{ inputs.timeout-minutes }}
+      turbo-cache: ${{ inputs.turbo-cache }}
+      paths: ${{ inputs.paths }}
+      base-ref: ${{ inputs.base-ref }}
       runner: ubuntu-latest
       fail-on-error: false
     secrets:
-      PACKAGES_TOKEN: \${{ secrets.PACKAGES_TOKEN }}
-      TURBO_TOKEN: \${{ secrets.TURBO_TOKEN }}
-      TURBO_TEAM: \${{ secrets.TURBO_TEAM }}
+      PACKAGES_TOKEN: ${{ secrets.PACKAGES_TOKEN }}
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
 
   result:
     name: Final CI result
@@ -99,10 +99,10 @@ jobs:
     steps:
       - name: Accept primary success or successful fallback
         env:
-          PRIMARY_STARTED: \${{ needs.blacksmith.outputs.execution_started || 'false' }}
-          PRIMARY_RESULT: \${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
-          FALLBACK_STARTED: \${{ needs.github.outputs.execution_started || 'false' }}
-          FALLBACK_RESULT: \${{ needs.github.outputs.execution_result || 'unknown' }}
+          PRIMARY_STARTED: ${{ needs.blacksmith.outputs.execution_started || 'false' }}
+          PRIMARY_RESULT: ${{ needs.blacksmith.outputs.execution_result || 'unknown' }}
+          FALLBACK_STARTED: ${{ needs.github.outputs.execution_started || 'false' }}
+          FALLBACK_RESULT: ${{ needs.github.outputs.execution_result || 'unknown' }}
         run: |
           if [ "$PRIMARY_STARTED" = "true" ] && [ "$PRIMARY_RESULT" = "success" ]; then
             echo "Blacksmith completed successfully."
