@@ -8,6 +8,10 @@ on:
         description: Bash script to execute after checkout and optional tool setup.
         type: string
         required: true
+      command-title:
+        description: Human-readable name shown for the command step in the runner viewer.
+        type: string
+        default: Run CI command
       working-directory:
         type: string
         default: .
@@ -64,6 +68,7 @@ permissions:
 
 jobs:
   execute:
+    name: Runner / Execute command
     continue-on-error: true
     runs-on: ${{ inputs.runner }}
     timeout-minutes: ${{ inputs.timeout-minutes }}
@@ -75,46 +80,46 @@ jobs:
         shell: bash
         working-directory: ${{ inputs.working-directory }}
     steps:
-      - name: Mark runner started
+      - name: Runner / Mark started
         id: started
         run: echo "value=true" >> "$GITHUB_OUTPUT"
 
-      - name: Checkout (Blacksmith)
+      - name: Source / Checkout (Blacksmith)
         id: checkout_blacksmith
         if: inputs.runner == 'blacksmith-2vcpu-ubuntu-2604'
         uses: useblacksmith/checkout@v1
         with:
           fetch-depth: ${{ inputs.fetch-depth }}
 
-      - name: Checkout (GitHub-hosted)
+      - name: Source / Checkout (GitHub-hosted)
         id: checkout_github
         if: inputs.runner != 'blacksmith-2vcpu-ubuntu-2604'
         uses: actions/checkout@v4
         with:
           fetch-depth: ${{ inputs.fetch-depth }}
 
-      - name: Setup Node.js
+      - name: Toolchain / Setup Node.js
         id: setup_node
         if: inputs.node-version != ''
         uses: actions/setup-node@v4
         with:
           node-version: ${{ inputs.node-version }}
 
-      - name: Setup Go
+      - name: Toolchain / Setup Go
         id: setup_go
         if: inputs.go-version-file != ''
         uses: actions/setup-go@v5
         with:
           go-version-file: ${{ inputs.go-version-file }}
 
-      - name: Setup Python
+      - name: Toolchain / Setup Python
         id: setup_python
         if: inputs.python-version != ''
         uses: actions/setup-python@v5
         with:
           python-version: ${{ inputs.python-version }}
 
-      - name: Setup Bun
+      - name: Toolchain / Setup Bun and dependencies
         id: setup_bun
         if: inputs.bun-version != ''
         uses: n0safe-labs/.github/actions/setup-bun@main
@@ -125,7 +130,7 @@ jobs:
           install: ${{ inputs.bun-install }}
           node-auth-token: ${{ secrets.PACKAGES_TOKEN || github.token }}
 
-      - name: Export additional environment
+      - name: Environment / Export additional variables
         id: export_env
         if: inputs.extra-env != ''
         env:
@@ -147,15 +152,33 @@ jobs:
             printf '%s=%s\n' "$key" "$value" >> "$GITHUB_ENV"
           done <<< "$EXTRA_ENV"
 
-      - name: Run command
+      - name: CI / ${{ inputs.command-title }}
         id: command
         env:
           NODE_AUTH_TOKEN: ${{ secrets.PACKAGES_TOKEN || github.token }}
           TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
           TURBO_TEAM: ${{ secrets.TURBO_TEAM }}
-        run: ${{ inputs.command }}
+        run: |
+          set -euo pipefail
 
-      - name: Export execution result
+          # Commands can use ci_group "Title" command [args...]. It creates a
+          # collapsible, named group and always closes it before returning the
+          # command's exit code, so failed commands do not swallow later logs.
+          ci_group() {
+            local title="$1"
+            shift
+            echo "::group::$title"
+            set +e
+            "$@"
+            local status=$?
+            set -e
+            echo "::endgroup::"
+            return "$status"
+          }
+
+          ${{ inputs.command }}
+
+      - name: Result / Export execution outcome
         id: result
         if: always()
         env:
@@ -169,12 +192,12 @@ jobs:
           fi
 
   gate:
-    name: Preserve the real command result
+    name: Result / Preserve command outcome
     needs: execute
     if: always() && inputs.fail-on-error
     runs-on: ubuntu-latest
     steps:
-      - name: Fail if the runner never started or command failed
+      - name: Result / Check command outcome
         env:
           EXECUTION_STARTED: ${{ needs.execute.outputs.execution_started || 'false' }}
           EXECUTION_RESULT: ${{ needs.execute.outputs.execution_result || 'unknown' }}
