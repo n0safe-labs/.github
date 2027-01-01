@@ -1,0 +1,22 @@
+name: project-sync-token-probe
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe project v2 read/write with PROJECTS_TOKEN
+        uses: actions/github-script@v8
+        with:
+          github-token: ${{ secrets.PROJECTS_TOKEN }}
+          script: |
+            try {
+              const r = await github.graphql(`{organization(login:"n0safe-labs"){projectV2(number:54){id title items(first:1){totalCount}}}}`, {})
+              core.info('READ OK: ' + JSON.stringify(r))
+            } catch (e) { core.info('READ FAIL: ' + String(e).slice(0, 300)) }
+            try {
+              const r = await github.graphql(`{viewer{login}}`, {})
+              core.info('VIEWER: ' + JSON.stringify(r))
+            } catch (e) { core.info('VIEWER FAIL: ' + String(e).slice(0, 300)) }
