@@ -9,6 +9,11 @@ on:
         type: string
         required: false
         default: linux-2cpu
+      required_jobs:
+        description: Maximum concurrent provider-backed jobs this workflow will run.
+        type: string
+        required: false
+        default: '1'
     outputs:
       selected_runner:
         description: The single runner selected by the organization CI control plane.
@@ -22,6 +27,12 @@ on:
       reason:
         description: Health and policy reason for the provider decision.
         value: ${{ jobs.route.outputs.reason }}
+      lease_id:
+        description: Reservation identifier held by this workflow attempt.
+        value: ${{ jobs.route.outputs.lease_id }}
+      workflow_run_key:
+        description: Stable workflow-attempt identity used for idempotent selection and release.
+        value: ${{ jobs.route.outputs.workflow_run_key }}
     secrets:
       CI_ROUTER_CF_ACCESS_CLIENT_ID:
         required: false
@@ -42,12 +53,15 @@ jobs:
       selected_provider: ${{ steps.select.outputs.selected_provider }}
       selected_kind: ${{ steps.select.outputs.selected_kind }}
       reason: ${{ steps.select.outputs.reason }}
+      lease_id: ${{ steps.select.outputs.lease_id }}
+      workflow_run_key: ${{ steps.select.outputs.workflow_run_key }}
     steps:
       - name: Router / Request a health-aware signed decision
         id: select
         shell: bash
         env:
           PROFILE: ${{ inputs.profile }}
+          REQUIRED_JOBS: ${{ inputs.required_jobs }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_SECRET }}
         run: |
@@ -95,14 +109,19 @@ jobs:
             fail_dispatcher "GitHub returned an invalid OIDC response."
           fi
 
-          request_body="$(jq -cn --arg profile "$PROFILE" '{profile: $profile}')"
+          if ! [[ "$REQUIRED_JOBS" =~ ^[1-9][0-9]*$ ]]; then
+            fail_dispatcher "required_jobs must be a positive integer, got: $REQUIRED_JOBS"
+          fi
+
+          request_body="$(jq -cn --arg profile "$PROFILE" --argjson jobs "$REQUIRED_JOBS" '{profile: $profile, required_jobs: $jobs}')"
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
 
-          if ! http_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
+          router_url='https://ci-router.sebille.dev'
+          if ! http_status="$(curl --silent --show-error --connect-timeout 5 --max-time 20 \
             --output "$response_file" \
             --write-out '%{http_code}' \
-            -X POST 'https://ci-router.sebille.dev/v1/route' \
+            -X POST "${router_url}/v1/route" \
             -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
             -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
             -H "Authorization: Bearer ${oidc_token}" \
@@ -113,7 +132,8 @@ jobs:
 
           if [[ "$http_status" != "200" ]]; then
             detail="$(jq -r '.error // "no eligible provider or router error"' "$response_file" 2>/dev/null || true)"
-            fail_dispatcher "CI Router returned HTTP ${http_status}: ${detail}"
+            evaluations="$(jq -r '.evaluations // [] | map("\(.provider): \(.reason)") | join("; ")' "$response_file" 2>/dev/null || true)"
+            fail_dispatcher "CI Router returned HTTP ${http_status}: ${detail}${evaluations:+ (${evaluations})}"
           fi
 
           if ! jq -e --arg profile "$PROFILE" '
@@ -122,6 +142,8 @@ jobs:
             and (.runner | type == "string")
             and (.reason | type == "string")
             and (.health_snapshot_at | type == "number")
+            and ((.lease_id // "") | type == "string")
+            and ((.workflow_run_key // "") | type == "string")
           ' "$response_file" >/dev/null; then
             fail_dispatcher "CI Router returned an invalid or incomplete single-runner decision."
           fi
@@ -130,6 +152,8 @@ jobs:
           runner="$(jq -er '.runner' "$response_file")"
           reason="$(jq -er '.reason' "$response_file")"
           health_snapshot_at="$(jq -er '.health_snapshot_at' "$response_file")"
+          lease_id="$(jq -r '.lease_id // ""' "$response_file")"
+          workflow_run_key="$(jq -r '.workflow_run_key // ""' "$response_file")"
 
           # Never permit a remote response to inject an arbitrary GitHub runner label.
           case "${provider}:${runner}" in
@@ -143,6 +167,8 @@ jobs:
             echo "selected_provider=${provider}"
             echo "selected_kind=${selected_kind}"
             echo "reason=${reason}"
+            echo "lease_id=${lease_id}"
+            echo "workflow_run_key=${workflow_run_key}"
           } >> "$GITHUB_OUTPUT"
 
           {
@@ -154,8 +180,11 @@ jobs:
             echo "- **Runner:** ${runner}"
             echo "- **Reason:** ${reason}"
             echo "- **Health snapshot:** ${health_snapshot_at}"
+            echo "- **Reserved jobs:** ${REQUIRED_JOBS}"
+            echo "- **Lease:** ${lease_id:-none}"
             echo
             echo "No secondary runner job or duplicated CI execution was scheduled."
+            echo "The reservation is released by the companion release workflow when CI finishes."
           } >> "$GITHUB_STEP_SUMMARY"
 
           echo "Selected one provider: provider=${provider}, runner=${runner}, reason=${reason}"
