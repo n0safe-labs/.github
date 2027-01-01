@@ -58,48 +58,50 @@ jobs:
           PROFILE: ${{ inputs.profile }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_ID }}
           CF_ACCESS_CLIENT_SECRET: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_SECRET }}
-          OIDC_REQUEST_URL: ${{ env.ACTIONS_ID_TOKEN_REQUEST_URL }}
-          OIDC_REQUEST_TOKEN: ${{ env.ACTIONS_ID_TOKEN_REQUEST_TOKEN }}
         run: |
           set -Eeuo pipefail
           set +x
 
-          # Safe default: when the home router or its tunnel is unavailable,
-          # CI remains available on GitHub-hosted runners.
-          {
-            echo "primary_runner=ubuntu-latest"
-            echo "primary_kind=github"
-            echo "fallback_runner=ubuntu-latest"
-            echo "fallback_kind=github"
-            echo "strategy=github-safe-fallback"
-            echo "source=router-unavailable"
-          } >> "$GITHUB_OUTPUT"
+          use_github_fallback() {
+            {
+              echo "primary_runner=ubuntu-latest"
+              echo "primary_kind=github"
+              echo "fallback_runner=ubuntu-latest"
+              echo "fallback_kind=github"
+              echo "strategy=github-safe-fallback"
+              echo "source=router-unavailable"
+            } >> "$GITHUB_OUTPUT"
+          }
 
           if [[ -z "${CF_ACCESS_CLIENT_ID:-}" || -z "${CF_ACCESS_CLIENT_SECRET:-}" ]]; then
-            echo "::warning::Organization CI Router credentials are not available to this workflow; using GitHub-hosted runners."
+            echo "::warning::Organization CI Router credentials are not available; using GitHub-hosted runners."
+            use_github_fallback
             exit 0
           fi
 
-          if [[ -z "${OIDC_REQUEST_URL:-}" || -z "${OIDC_REQUEST_TOKEN:-}" ]]; then
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
             echo "::warning::GitHub OIDC request context is unavailable; using GitHub-hosted runners."
+            use_github_fallback
             exit 0
           fi
 
           audience='urn:n0safe:ci-router'
           encoded_audience="$(jq -rn --arg value "$audience" '$value | @uri')"
           separator='?'
-          [[ "$OIDC_REQUEST_URL" == *'?'* ]] && separator='&'
-          oidc_url="${OIDC_REQUEST_URL}${separator}audience=${encoded_audience}"
+          [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *'?'* ]] && separator='&'
+          oidc_url="${ACTIONS_ID_TOKEN_REQUEST_URL}${separator}audience=${encoded_audience}"
 
           oidc_response="$(curl --fail --silent --show-error --max-time 12 \
-            -H "Authorization: bearer ${OIDC_REQUEST_TOKEN}" \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
             "$oidc_url")" || {
               echo "::warning::Could not obtain a GitHub OIDC token; using GitHub-hosted runners."
+              use_github_fallback
               exit 0
             }
 
           oidc_token="$(jq -er '.value | select(type == "string" and length > 0)' <<< "$oidc_response")" || {
             echo "::warning::GitHub returned an invalid OIDC response; using GitHub-hosted runners."
+            use_github_fallback
             exit 0
           }
 
@@ -117,16 +119,19 @@ jobs:
             -H 'Content-Type: application/json' \
             --data "$request_body")"; then
             echo "::warning::The organization CI Router could not be reached; using GitHub-hosted runners."
+            use_github_fallback
             exit 0
           fi
 
           if [[ "$http_status" != '200' ]]; then
             echo "::warning::The organization CI Router returned HTTP ${http_status}; using GitHub-hosted runners."
+            use_github_fallback
             exit 0
           fi
 
           if ! jq -e '(.profile | type == "string") and (.primary | type == "object") and (.fallback_candidate | type == "object")' "$response_file" >/dev/null; then
             echo "::warning::The organization CI Router response did not match the expected schema; using GitHub-hosted runners."
+            use_github_fallback
             exit 0
           fi
 
@@ -142,6 +147,7 @@ jobs:
             github:ubuntu-latest) primary_kind=github ;;
             *)
               echo "::warning::The router returned an unsupported primary runner; using GitHub-hosted runners."
+              use_github_fallback
               exit 0
               ;;
           esac
@@ -151,6 +157,7 @@ jobs:
             github:ubuntu-latest) fallback_kind=github ;;
             *)
               echo "::warning::The router returned an unsupported fallback runner; using GitHub-hosted runners."
+              use_github_fallback
               exit 0
               ;;
           esac
