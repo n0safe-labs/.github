@@ -10,24 +10,18 @@ on:
         required: false
         default: linux-2cpu
     outputs:
-      primary_runner:
-        description: Validated GitHub Actions runs-on label for the primary provider.
-        value: ${{ jobs.route.outputs.primary_runner }}
-      primary_kind:
+      selected_runner:
+        description: The single runner selected by the organization CI control plane.
+        value: ${{ jobs.route.outputs.selected_runner }}
+      selected_provider:
+        description: Provider selected by the organization CI control plane.
+        value: ${{ jobs.route.outputs.selected_provider }}
+      selected_kind:
         description: Provider kind expected by shared run actions.
-        value: ${{ jobs.route.outputs.primary_kind }}
-      fallback_runner:
-        description: Validated GitHub Actions runs-on label for the fallback provider.
-        value: ${{ jobs.route.outputs.fallback_runner }}
-      fallback_kind:
-        description: Provider kind expected by shared run actions.
-        value: ${{ jobs.route.outputs.fallback_kind }}
-      strategy:
-        description: Router strategy or safe local fallback strategy.
-        value: ${{ jobs.route.outputs.strategy }}
-      source:
-        description: Whether the decision came from the router or the GitHub-safe fallback.
-        value: ${{ jobs.route.outputs.source }}
+        value: ${{ jobs.route.outputs.selected_kind }}
+      reason:
+        description: Health and policy reason for the provider decision.
+        value: ${{ jobs.route.outputs.reason }}
     secrets:
       CI_ROUTER_CF_ACCESS_CLIENT_ID:
         required: false
@@ -40,18 +34,16 @@ permissions:
 
 jobs:
   route:
-    name: Runner / Select organization provider
+    name: Runner / Select one healthy organization provider
     runs-on: ubuntu-latest
     timeout-minutes: 2
     outputs:
-      primary_runner: ${{ steps.select.outputs.primary_runner }}
-      primary_kind: ${{ steps.select.outputs.primary_kind }}
-      fallback_runner: ${{ steps.select.outputs.fallback_runner }}
-      fallback_kind: ${{ steps.select.outputs.fallback_kind }}
-      strategy: ${{ steps.select.outputs.strategy }}
-      source: ${{ steps.select.outputs.source }}
+      selected_runner: ${{ steps.select.outputs.selected_runner }}
+      selected_provider: ${{ steps.select.outputs.selected_provider }}
+      selected_kind: ${{ steps.select.outputs.selected_kind }}
+      reason: ${{ steps.select.outputs.reason }}
     steps:
-      - name: Router / Request a signed organization decision
+      - name: Router / Request a health-aware signed decision
         id: select
         shell: bash
         env:
@@ -70,13 +62,13 @@ jobs:
               echo
               echo "**Reason:** ${reason}"
               echo
-              echo "**Result:** CI execution jobs are blocked. No direct-runner bypass was attempted."
+              echo "**Result:** No runner was selected; CI execution jobs are blocked."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           }
 
           if [[ -z "${CF_ACCESS_CLIENT_ID:-}" || -z "${CF_ACCESS_CLIENT_SECRET:-}" ]]; then
-            fail_dispatcher "Missing organization-level Cloudflare Access secrets. Check n0safe-labs organization Actions secrets and repository access."
+            fail_dispatcher "Missing organization-level Cloudflare Access secrets."
           fi
 
           if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
@@ -96,7 +88,7 @@ jobs:
           if ! oidc_response="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 12 \
             -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
             "$oidc_url")"; then
-            fail_dispatcher "GitHub OIDC token request failed. Check the workflow's id-token permission and GitHub OIDC availability."
+            fail_dispatcher "GitHub OIDC token request failed."
           fi
 
           if ! oidc_token="$(jq -er '.value | select(type == "string" and length > 0)' <<< "$oidc_response")"; then
@@ -116,60 +108,54 @@ jobs:
             -H "Authorization: Bearer ${oidc_token}" \
             -H 'Content-Type: application/json' \
             --data "$request_body")"; then
-            fail_dispatcher "Could not reach ci-router.sebille.dev. Check Cloudflare DNS, Tunnel connector, Access policy, and the ROCK Pi service."
+            fail_dispatcher "Could not reach ci-router.sebille.dev. Check Cloudflare DNS, Tunnel, Access and the ROCK Pi."
           fi
 
           if [[ "$http_status" != "200" ]]; then
-            fail_dispatcher "CI Router returned HTTP ${http_status}. Check Cloudflare Access credentials, OIDC authorization, and router logs."
+            detail="$(jq -r '.error // "no eligible provider or router error"' "$response_file" 2>/dev/null || true)"
+            fail_dispatcher "CI Router returned HTTP ${http_status}: ${detail}"
           fi
 
           if ! jq -e --arg profile "$PROFILE" '
             .profile == $profile
-            and (.primary.provider | type == "string")
-            and (.primary.runs_on | type == "string")
-            and (.fallback_candidate.provider | type == "string")
-            and (.fallback_candidate.runs_on | type == "string")
-            and (.strategy | type == "string")
+            and (.provider | type == "string")
+            and (.runner | type == "string")
+            and (.reason | type == "string")
+            and (.health_snapshot_at | type == "number")
           ' "$response_file" >/dev/null; then
-            fail_dispatcher "CI Router returned an invalid or incomplete decision document."
+            fail_dispatcher "CI Router returned an invalid or incomplete single-runner decision."
           fi
 
-          primary_provider="$(jq -er '.primary.provider' "$response_file")"
-          primary_runner="$(jq -er '.primary.runs_on' "$response_file")"
-          fallback_provider="$(jq -er '.fallback_candidate.provider' "$response_file")"
-          fallback_runner="$(jq -er '.fallback_candidate.runs_on' "$response_file")"
-          strategy="$(jq -er '.strategy' "$response_file")"
+          provider="$(jq -er '.provider' "$response_file")"
+          runner="$(jq -er '.runner' "$response_file")"
+          reason="$(jq -er '.reason' "$response_file")"
+          health_snapshot_at="$(jq -er '.health_snapshot_at' "$response_file")"
 
-          # Never allow a remote response to inject an arbitrary runner label.
-          case "${primary_provider}:${primary_runner}" in
-            blacksmith:blacksmith-2vcpu-ubuntu-2604) primary_kind=blacksmith ;;
-            github:ubuntu-latest) primary_kind=github ;;
-            *) fail_dispatcher "Router returned an unsupported primary provider/runner pair." ;;
-          esac
-
-          case "${fallback_provider}:${fallback_runner}" in
-            blacksmith:blacksmith-2vcpu-ubuntu-2604) fallback_kind=blacksmith ;;
-            github:ubuntu-latest) fallback_kind=github ;;
-            *) fail_dispatcher "Router returned an unsupported fallback provider/runner pair." ;;
+          # Never permit a remote response to inject an arbitrary GitHub runner label.
+          case "${provider}:${runner}" in
+            blacksmith:blacksmith-2vcpu-ubuntu-2604) selected_kind=blacksmith ;;
+            github:ubuntu-latest) selected_kind=github ;;
+            *) fail_dispatcher "Router returned an unsupported provider/runner pair." ;;
           esac
 
           {
-            echo "primary_runner=${primary_runner}"
-            echo "primary_kind=${primary_kind}"
-            echo "fallback_runner=${fallback_runner}"
-            echo "fallback_kind=${fallback_kind}"
-            echo "strategy=${strategy}"
-            echo "source=router"
+            echo "selected_runner=${runner}"
+            echo "selected_provider=${provider}"
+            echo "selected_kind=${selected_kind}"
+            echo "reason=${reason}"
           } >> "$GITHUB_OUTPUT"
 
           {
             echo "## CI Router decision"
             echo
-            echo "- **Status:** Dispatcher reached and decision validated"
+            echo "- **Status:** One provider selected from the current health snapshot"
             echo "- **Profile:** ${PROFILE}"
-            echo "- **Primary:** ${primary_provider} (${primary_runner})"
-            echo "- **Fallback candidate:** ${fallback_provider} (${fallback_runner})"
-            echo "- **Strategy:** ${strategy}"
+            echo "- **Selected provider:** ${provider}"
+            echo "- **Runner:** ${runner}"
+            echo "- **Reason:** ${reason}"
+            echo "- **Health snapshot:** ${health_snapshot_at}"
+            echo
+            echo "No secondary runner job or duplicated CI execution was scheduled."
           } >> "$GITHUB_STEP_SUMMARY"
 
-          echo "Validated provider decision: primary=${primary_provider}, fallback=${fallback_provider}, strategy=${strategy}"
+          echo "Selected one provider: provider=${provider}, runner=${runner}, reason=${reason}"
