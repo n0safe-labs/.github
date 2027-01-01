@@ -138,19 +138,18 @@ def repo_open(repo):
         page += 1
     return out
 
-def existing_ids(bid):
-    out, cur = set(), None
-    while True:
-        after = f', after: "{cur}"' if cur else ''
-        d = gql('{node(id:"%s"){... on ProjectV2{items(first:100%s){pageInfo{hasNextPage endCursor} nodes{content{... on Issue{id} ... on PullRequest{id}}}}}}}' % (bid, after))
-        try: it = d['data']['node']['items']
-        except Exception: break
-        for n in it['nodes']:
-            c = n.get('content') or {}
-            if c.get('id'): out.add(c['id'])
-        if not it['pageInfo']['hasNextPage']: break
-        cur = it['pageInfo']['endCursor']
-    return out
+def have_in_project(project_id, content_ids):
+    """Which of these issue/PR node ids are already items of the project (batched, no full-board walk)."""
+    have = set()
+    for k in range(0, len(content_ids), 50):
+        chunk = content_ids[k:k+50]
+        ids = ','.join('"%s"' % c for c in chunk)
+        d = gql('{nodes(ids:[%s]){... on Issue{id projectItems(first:20){nodes{project{id}}}} ... on PullRequest{id projectItems(first:20){nodes{project{id}}}}}}' % ids)
+        for n in ((d or {}).get('data') or {}).get('nodes') or []:
+            if not n: continue
+            if any((pi.get('project') or {}).get('id') == project_id for pi in n['projectItems']['nodes']):
+                have.add(n['id'])
+    return have
 
 def add_items(pid, additions):
     n = 0
@@ -169,8 +168,7 @@ def route_all():
         its = repo_open(repo)
         if not its: continue
         for kind, b in boards.items():
-            have = existing_ids(b['id'])
-            add = []
+            cand = []
             for x in its:
                 labs = {l['name'] for l in x.get('labels', [])}
                 if x['_pr']:
@@ -179,22 +177,27 @@ def route_all():
                 else:
                     if kind == 'roadmap' and 'epic' not in labs: continue
                     if kind == 'tickets' and not (labs & {'ticket', 'verify', 'doc', 'rfd'}): continue
-                if x['node_id'] not in have:
-                    add.append(x['node_id'])
+                cand.append(x)
+            if not cand: continue
+            have = have_in_project(b['id'], [x['node_id'] for x in cand])
+            add = [x['node_id'] for x in cand if x['node_id'] not in have]
             if add:
                 total += add_items(b['id'], add); print(f'{b["title"]}: +{len(add)}')
     for repo in REPO_BOARD:
-        for x in repo_open(repo):
-            if x['_pr']: continue
+        its = [x for x in repo_open(repo) if not x['_pr']]
+        if not its: continue
+        targets = {'global-org-roadmap': [], 'global-orca': [], 'global-bots': []}
+        for x in its:
             labs = {l['name'] for l in x.get('labels', [])}
-            targets = []
-            if labs & {'org', 'org:roadmap'}: targets.append('global-org-roadmap')
-            if labs & {'orca:decision', 'orca:upgrade', 'orca:fork-sync', 'decision:proposed', 'decision:accepted'}: targets.append('global-orca')
-            if labs & {'bot:todo'}: targets.append('global-bots')
-            for t in targets:
-                have = existing_ids(B[t]['id'])
-                if x['node_id'] not in have:
-                    total += add_items(B[t]['id'], [x['node_id']]); print(f'{B[t]["title"]}: +1 ({repo}#{x["number"]})')
+            if labs & {'org', 'org:roadmap'}: targets['global-org-roadmap'].append(x)
+            if labs & {'orca:decision', 'orca:upgrade', 'orca:fork-sync', 'decision:proposed', 'decision:accepted'}: targets['global-orca'].append(x)
+            if labs & {'bot:todo'}: targets['global-bots'].append(x)
+        for t, items in targets.items():
+            if not items: continue
+            have = have_in_project(B[t]['id'], [x['node_id'] for x in items])
+            add = [x for x in items if x['node_id'] not in have]
+            if add:
+                total += add_items(B[t]['id'], [x['node_id'] for x in add]); print(f'{B[t]["title"]}: +{len(add)} ({", ".join(repo.split("/")[1]+"#"+str(x["number"]) for x in add)})')
     return total
 
 def main():
