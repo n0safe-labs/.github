@@ -121,3 +121,47 @@ was touched. Use it when one repository hosts several things that must not rebui
 
 Every repository of the org can read these (`Settings → Actions → Access: organization`). Pinning `@main`
 follows every change here; pin a commit SHA when a repository must not move.
+
+
+## Organization CI router
+
+Jobs that need organization-wide provider selection can call the shared
+`ci-router-select.yml` reusable workflow before their execution job. The router
+runs on GitHub-hosted infrastructure, requests a short-lived GitHub OIDC token,
+authenticates to the organization's Cloudflare Access application with the
+organization-level `CI_ROUTER_CF_ACCESS_CLIENT_ID` and
+`CI_ROUTER_CF_ACCESS_CLIENT_SECRET` secrets, and asks the n0safe CI Router for
+an approved runner profile.
+
+```yaml
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  runner:
+    uses: n0safe-labs/.github/.github/workflows/ci-router-select.yml@<PINNED_SHA>
+    with:
+      profile: linux-2cpu
+    secrets:
+      CI_ROUTER_CF_ACCESS_CLIENT_ID: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_ID }}
+      CI_ROUTER_CF_ACCESS_CLIENT_SECRET: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_SECRET }}
+
+  build:
+    needs: runner
+    runs-on: ${{ needs.runner.outputs.primary_runner }}
+    steps:
+      - run: echo "Selected provider: ${{ needs.runner.outputs.primary_kind }}"
+```
+
+The reusable workflow validates its response against an explicit runner-label
+allowlist. If the router, tunnel, service credentials, or OIDC request is
+unavailable, it returns `ubuntu-latest` as a safe availability fallback so
+CI does not become dependent on the home network. Callers remain responsible
+for infrastructure-startup fallback and for distinguishing runner allocation
+failures from task failures.
+
+The router only issues a provider decision; it does not execute jobs, build
+artifacts, or silently retry failed tests. Pin this workflow to a full commit
+SHA. The router validates the organization owner ID and the called workflow's
+repository, path, and SHA, not merely the caller repository name.
