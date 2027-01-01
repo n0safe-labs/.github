@@ -110,13 +110,13 @@ jobs:
           if ! http_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
             --output "$response_file" \
             --write-out '%{http_code}' \
-            -X POST 'https://ci-router.sebille.net/v1/route' \
+            -X POST 'https://ci-router.sebille.dev/v1/route' \
             -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
             -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
             -H "Authorization: Bearer ${oidc_token}" \
             -H 'Content-Type: application/json' \
             --data "$request_body")"; then
-            fail_dispatcher "Could not reach ci-router.sebille.net. Check Cloudflare DNS, Tunnel connector, Access policy, and the ROCK Pi service."
+            fail_dispatcher "Could not reach ci-router.sebille.dev. Check Cloudflare DNS, Tunnel connector, Access policy, and the ROCK Pi service."
           fi
 
           if [[ "$http_status" != "200" ]]; then
