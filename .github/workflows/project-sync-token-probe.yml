@@ -10,7 +10,7 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Can GITHUB_TOKEN with projects:write read an org project v2?
+      - name: Probe org project v2 access
         uses: actions/github-script@v8
         with:
           script: |
