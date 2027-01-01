@@ -1,0 +1,22 @@
+name: project-sync-token-probe
+on:
+  pull_request:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+  repository-projects: write
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Probe org project v2 access with GITHUB_TOKEN
+        uses: actions/github-script@v8
+        with:
+          script: |
+            try {
+              const r = await github.graphql(`{organization(login:"n0safe-labs"){projectV2(number:54){id title}}}`, {})
+              core.info('ORG PROJ READ OK: ' + JSON.stringify(r))
+            } catch (e) {
+              core.info('ORG PROJ READ FAIL: ' + String(e).slice(0, 300))
+            }
