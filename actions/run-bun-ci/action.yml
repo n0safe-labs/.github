@@ -161,6 +161,8 @@ runs:
         set -euo pipefail
         if [[ ",$STEP_OUTCOMES," == *",failure,"* ]]; then
           echo "value=failure" >> "$GITHUB_OUTPUT"
+          echo "::error::Bun CI setup or script execution failed on the selected runner."
+          exit 1
         else
           echo "value=success" >> "$GITHUB_OUTPUT"
         fi

@@ -121,3 +121,68 @@ was touched. Use it when one repository hosts several things that must not rebui
 
 Every repository of the org can read these (`Settings → Actions → Access: organization`). Pinning `@main`
 follows every change here; pin a commit SHA when a repository must not move.
+
+
+## Organization CI router
+
+Provider-backed jobs should make one provider decision at the top level of the
+workflow, then pass that same decision to all reusable execution workflows.
+The selector runs as a small GitHub-hosted control job; the build/test workloads
+run only on the selected provider. Do not add a second execution job that
+repeats the same work on another runner.
+
+The selector requests a short-lived GitHub OIDC token with audience
+`urn:n0safe:ci-router`, authenticates to Cloudflare Access with the organization
+secrets `CI_ROUTER_CF_ACCESS_CLIENT_ID` and
+`CI_ROUTER_CF_ACCESS_CLIENT_SECRET`, and calls
+`https://ci-router.sebille.dev/v1/route`. The ROCK Pi verifies the caller's
+organization/repository identity and pinned reusable-workflow identity, then
+returns one `selected_runner` and one `selected_kind` based on a fresh
+provider-health snapshot.
+
+Example top-level integration:
+
+```yaml
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  route:
+    uses: n0safe-labs/.github/.github/workflows/ci-router-select.yml@<PINNED_SHA>
+    permissions:
+      contents: read
+      id-token: write
+    with:
+      profile: linux-2cpu
+    secrets:
+      CI_ROUTER_CF_ACCESS_CLIENT_ID: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_ID }}
+      CI_ROUTER_CF_ACCESS_CLIENT_SECRET: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_SECRET }}
+
+  verification:
+    needs: route
+    uses: ./.github/workflows/verification.yml
+    with:
+      selected_runner: ${{ needs.route.outputs.selected_runner }}
+      selected_kind: ${{ needs.route.outputs.selected_kind }}
+```
+
+All downstream reusable workflows receive the same decision as inputs. The
+Cloudflare service-token credentials are passed only to the route job. Missing
+secrets, OIDC failures, Tunnel/DNS failures, invalid identity claims, stale
+health data, and an absence of healthy providers fail the selector; no
+workload is scheduled on an arbitrary runner.
+
+The current provider registry selects between Blacksmith
+(`blacksmith-2vcpu-ubuntu-2604`) and GitHub-hosted (`ubuntu-latest`). Blacksmith
+public component health is monitored centrally. Its organization spend-limit
+eligibility is a separate manual gate because the public status API does not
+expose account-specific spend limits. A public status page cannot reserve a
+runner or guarantee capacity for a future job, so unexpected post-decision
+scheduler failures still fail that job rather than launching duplicate CI.
+
+TanStack Source is a separate CI forge and runner-app contract, not a GitHub
+Actions runner label. Its adapter is a separate future integration.
+
+Pin this reusable workflow to a full commit SHA. The router validates the
+organization owner ID and the called workflow's repository, path, and SHA.
