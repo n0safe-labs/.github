@@ -5,11 +5,12 @@ permissions:
   contents: read
   issues: read
   pull-requests: read
+  projects: write
 jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Can GITHUB_TOKEN read an org project v2?
+      - name: Can GITHUB_TOKEN with projects:write read an org project v2?
         uses: actions/github-script@v8
         with:
           script: |
@@ -18,14 +19,4 @@ jobs:
               core.info('READ OK: ' + JSON.stringify(r))
             } catch (e) {
               core.info('READ FAIL: ' + String(e).slice(0, 300))
-            }
-      - name: Can GITHUB_TOKEN write an org project v2 item field?
-        uses: actions/github-script@v8
-        with:
-          script: |
-            try {
-              const r = await github.graphql(`{organization(login:"n0safe-labs"){projectV2(number:54){id}}}`, {})
-              core.info('PROJECT ID: ' + JSON.stringify(r))
-            } catch (e) {
-              core.info('WRITE PROBE FAIL: ' + String(e).slice(0, 300))
             }
