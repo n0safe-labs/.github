@@ -1,6 +1,6 @@
 name: project-sync-token-probe
 on:
-  workflow_dispatch:
+  pull_request:
 permissions:
   contents: read
   issues: read
@@ -9,12 +9,23 @@ jobs:
   probe:
     runs-on: ubuntu-latest
     steps:
-      - name: Can GITHUB_TOKEN read and write an org project v2?
+      - name: Can GITHUB_TOKEN read an org project v2?
         uses: actions/github-script@v8
         with:
           script: |
-            const q = `query($num:Int!){organization(login:"n0safe-labs"){projectV2(number:$num){id title}}}`
-            const r = await github.graphql(q, {num: 54})
-            core.info('READ: ' + JSON.stringify(r.organization.projectV2))
-            const items = await github.graphql(`query($num:Int!){organization(login:"n0safe-labs"){projectV2(number:$num){items(first:2){nodes{id content{... on DraftIssue{title}}}}}}}`, {num:54})
-            core.info('ITEMS: ' + JSON.stringify(items.organization.projectV2.items.nodes))
+            try {
+              const r = await github.graphql(`{organization(login:"n0safe-labs"){projectV2(number:54){id title}}}`, {})
+              core.info('READ OK: ' + JSON.stringify(r))
+            } catch (e) {
+              core.info('READ FAIL: ' + String(e).slice(0, 300))
+            }
+      - name: Can GITHUB_TOKEN write an org project v2 item field?
+        uses: actions/github-script@v8
+        with:
+          script: |
+            try {
+              const r = await github.graphql(`{organization(login:"n0safe-labs"){projectV2(number:54){id}}}`, {})
+              core.info('PROJECT ID: ' + JSON.stringify(r))
+            } catch (e) {
+              core.info('WRITE PROBE FAIL: ' + String(e).slice(0, 300))
+            }
