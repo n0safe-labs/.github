@@ -1,0 +1,20 @@
+name: project-sync-token-probe
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: read
+  pull-requests: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Can GITHUB_TOKEN read and write an org project v2?
+        uses: actions/github-script@v8
+        with:
+          script: |
+            const q = `query($num:Int!){organization(login:"n0safe-labs"){projectV2(number:$num){id title}}}`
+            const r = await github.graphql(q, {num: 54})
+            core.info('READ: ' + JSON.stringify(r.organization.projectV2))
+            const items = await github.graphql(`query($num:Int!){organization(login:"n0safe-labs"){projectV2(number:$num){items(first:2){nodes{id content{... on DraftIssue{title}}}}}}}`, {num:54})
+            core.info('ITEMS: ' + JSON.stringify(items.organization.projectV2.items.nodes))
