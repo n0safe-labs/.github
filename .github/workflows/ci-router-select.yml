@@ -62,27 +62,29 @@ jobs:
           set -Eeuo pipefail
           set +x
 
-          use_github_fallback() {
+          fail_dispatcher() {
+            local reason="$1"
+            echo "::error title=Runner dispatcher unavailable::${reason}"
             {
-              echo "primary_runner=ubuntu-latest"
-              echo "primary_kind=github"
-              echo "fallback_runner=ubuntu-latest"
-              echo "fallback_kind=github"
-              echo "strategy=github-safe-fallback"
-              echo "source=router-unavailable"
-            } >> "$GITHUB_OUTPUT"
+              echo "## ❌ CI Router dispatch failed"
+              echo
+              echo "**Reason:** ${reason}"
+              echo
+              echo "**Result:** CI execution jobs are blocked. No direct-runner bypass was attempted."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           }
 
           if [[ -z "${CF_ACCESS_CLIENT_ID:-}" || -z "${CF_ACCESS_CLIENT_SECRET:-}" ]]; then
-            echo "::warning::Organization CI Router credentials are not available; using GitHub-hosted runners."
-            use_github_fallback
-            exit 0
+            fail_dispatcher "Missing organization-level Cloudflare Access secrets. Check n0safe-labs organization Actions secrets and repository access."
           fi
 
           if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
-            echo "::warning::GitHub OIDC request context is unavailable; using GitHub-hosted runners."
-            use_github_fallback
-            exit 0
+            fail_dispatcher "GitHub OIDC request context is unavailable. Check id-token: write on the caller job."
+          fi
+
+          if [[ "$PROFILE" != "linux-2cpu" ]]; then
+            fail_dispatcher "Unsupported runner profile: $PROFILE"
           fi
 
           audience='urn:n0safe:ci-router'
@@ -91,25 +93,21 @@ jobs:
           [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *'?'* ]] && separator='&'
           oidc_url="${ACTIONS_ID_TOKEN_REQUEST_URL}${separator}audience=${encoded_audience}"
 
-          oidc_response="$(curl --fail --silent --show-error --max-time 12 \
+          if ! oidc_response="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 12 \
             -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
-            "$oidc_url")" || {
-              echo "::warning::Could not obtain a GitHub OIDC token; using GitHub-hosted runners."
-              use_github_fallback
-              exit 0
-            }
+            "$oidc_url")"; then
+            fail_dispatcher "GitHub OIDC token request failed. Check the workflow's id-token permission and GitHub OIDC availability."
+          fi
 
-          oidc_token="$(jq -er '.value | select(type == "string" and length > 0)' <<< "$oidc_response")" || {
-            echo "::warning::GitHub returned an invalid OIDC response; using GitHub-hosted runners."
-            use_github_fallback
-            exit 0
-          }
+          if ! oidc_token="$(jq -er '.value | select(type == "string" and length > 0)' <<< "$oidc_response")"; then
+            fail_dispatcher "GitHub returned an invalid OIDC response."
+          fi
 
           request_body="$(jq -cn --arg profile "$PROFILE" '{profile: $profile}')"
           response_file="$(mktemp)"
           trap 'rm -f "$response_file"' EXIT
 
-          if ! http_status="$(curl --silent --show-error --max-time 15 \
+          if ! http_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
             --output "$response_file" \
             --write-out '%{http_code}' \
             -X POST 'https://ci-router.sebille.net/v1/route' \
@@ -118,48 +116,41 @@ jobs:
             -H "Authorization: Bearer ${oidc_token}" \
             -H 'Content-Type: application/json' \
             --data "$request_body")"; then
-            echo "::warning::The organization CI Router could not be reached; using GitHub-hosted runners."
-            use_github_fallback
-            exit 0
+            fail_dispatcher "Could not reach ci-router.sebille.net. Check Cloudflare DNS, Tunnel connector, Access policy, and the ROCK Pi service."
           fi
 
-          if [[ "$http_status" != '200' ]]; then
-            echo "::warning::The organization CI Router returned HTTP ${http_status}; using GitHub-hosted runners."
-            use_github_fallback
-            exit 0
+          if [[ "$http_status" != "200" ]]; then
+            fail_dispatcher "CI Router returned HTTP ${http_status}. Check Cloudflare Access credentials, OIDC authorization, and router logs."
           fi
 
-          if ! jq -e '(.profile | type == "string") and (.primary | type == "object") and (.fallback_candidate | type == "object")' "$response_file" >/dev/null; then
-            echo "::warning::The organization CI Router response did not match the expected schema; using GitHub-hosted runners."
-            use_github_fallback
-            exit 0
+          if ! jq -e --arg profile "$PROFILE" '
+            .profile == $profile
+            and (.primary.provider | type == "string")
+            and (.primary.runs_on | type == "string")
+            and (.fallback_candidate.provider | type == "string")
+            and (.fallback_candidate.runs_on | type == "string")
+            and (.strategy | type == "string")
+          ' "$response_file" >/dev/null; then
+            fail_dispatcher "CI Router returned an invalid or incomplete decision document."
           fi
 
           primary_provider="$(jq -er '.primary.provider' "$response_file")"
           primary_runner="$(jq -er '.primary.runs_on' "$response_file")"
           fallback_provider="$(jq -er '.fallback_candidate.provider' "$response_file")"
           fallback_runner="$(jq -er '.fallback_candidate.runs_on' "$response_file")"
-          strategy="$(jq -r '.strategy // "blacksmith-first"' "$response_file")"
+          strategy="$(jq -er '.strategy' "$response_file")"
 
           # Never allow a remote response to inject an arbitrary runner label.
           case "${primary_provider}:${primary_runner}" in
             blacksmith:blacksmith-2vcpu-ubuntu-2604) primary_kind=blacksmith ;;
             github:ubuntu-latest) primary_kind=github ;;
-            *)
-              echo "::warning::The router returned an unsupported primary runner; using GitHub-hosted runners."
-              use_github_fallback
-              exit 0
-              ;;
+            *) fail_dispatcher "Router returned an unsupported primary provider/runner pair." ;;
           esac
 
           case "${fallback_provider}:${fallback_runner}" in
             blacksmith:blacksmith-2vcpu-ubuntu-2604) fallback_kind=blacksmith ;;
             github:ubuntu-latest) fallback_kind=github ;;
-            *)
-              echo "::warning::The router returned an unsupported fallback runner; using GitHub-hosted runners."
-              use_github_fallback
-              exit 0
-              ;;
+            *) fail_dispatcher "Router returned an unsupported fallback provider/runner pair." ;;
           esac
 
           {
@@ -171,4 +162,14 @@ jobs:
             echo "source=router"
           } >> "$GITHUB_OUTPUT"
 
-          echo "Provider decision received: primary=${primary_provider}, fallback=${fallback_provider}, strategy=${strategy}"
+          {
+            echo "## CI Router decision"
+            echo
+            echo "- **Status:** Dispatcher reached and decision validated"
+            echo "- **Profile:** ${PROFILE}"
+            echo "- **Primary:** ${primary_provider} (${primary_runner})"
+            echo "- **Fallback candidate:** ${fallback_provider} (${fallback_runner})"
+            echo "- **Strategy:** ${strategy}"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+          echo "Validated provider decision: primary=${primary_provider}, fallback=${fallback_provider}, strategy=${strategy}"
