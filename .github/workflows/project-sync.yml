@@ -1,0 +1,39 @@
+# GitHub-native sync of the n0safe-labs org boards (Deployer tickets/roadmap, the per-repo boards and the three
+# global boards): routes new issues/PRs to the right board and mirrors labels -> Status every 15 minutes and on demand.
+#
+# Replaces the Orca automations `n0safe: board status sync`, `n0safe: board route issue`, `n0safe: board route PR`.
+# Uses `secrets.PROJECTS_TOKEN` (owner's token with the `project` scope): GITHUB_TOKEN cannot see org-level projects.
+name: project-sync
+
+on:
+  schedule:
+    - cron: '*/15 * * * *'
+  issues:
+    types: [opened, labeled, closed, reopened]
+  pull_request:
+    types: [opened, labeled, closed, reopened, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: project-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - name: Sync boards
+        env:
+          GH_TOKEN: ${{ secrets.PROJECTS_TOKEN }}
+        run: python3 project-sync/sync_board.py
