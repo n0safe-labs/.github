@@ -155,11 +155,17 @@ jobs:
 ```
 
 The reusable workflow validates its response against an explicit runner-label
-allowlist. If the router, tunnel, service credentials, or OIDC request is
-unavailable, it returns `ubuntu-latest` as a safe availability fallback so
-CI does not become dependent on the home network. Callers remain responsible
-for infrastructure-startup fallback and for distinguishing runner allocation
-failures from task failures.
+allowlist. **Dispatcher availability is mandatory:** missing organization
+secrets, unavailable GitHub OIDC, a Cloudflare/Tunnel connection failure, a
+non-200 response, an authorization rejection, or an invalid decision document
+fails the selector job with an error annotation and a job summary. Downstream
+execution jobs are blocked. There is no silent direct-to-GitHub bypass when
+the dispatcher cannot be reached.
+
+The `fallback_runner` output is only a candidate returned by a successful
+router decision. A caller may use it for an explicit provider-startup fallback
+after the dispatcher has successfully selected a primary provider. This does
+not apply to router, Tunnel, authentication, or decision-validation failures.
 
 The router only issues a provider decision; it does not execute jobs, build
 artifacts, or silently retry failed tests. Pin this workflow to a full commit
