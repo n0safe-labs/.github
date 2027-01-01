@@ -27,6 +27,41 @@ file has to grow a flag for everyone. So:
 
 Checkout stays in the job: a shared action must not decide the ref.
 
+## Organization CI runner selection (`ci-router-select` + `ci-router-release`)
+
+`ci-router-select.yml` asks the ROCK Pi control plane (`ci-router.sebille.dev`) for exactly one runner
+for the whole workflow run, authenticated with GitHub OIDC and Cloudflare Access. It reserves capacity
+atomically. Call it once in a top-level `route` job and pass `selected_runner`/`selected_kind` to every
+provider-backed job:
+
+```yaml
+jobs:
+  route:
+    permissions: { contents: read, id-token: write }
+    uses: n0safe-labs/.github/.github/workflows/ci-router-select.yml@<sha>
+    with: { profile: linux-2cpu, required_jobs: '3' }
+    secrets:
+      CI_ROUTER_CF_ACCESS_CLIENT_ID: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_ID }}
+      CI_ROUTER_CF_ACCESS_CLIENT_SECRET: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_SECRET }}
+
+  work:
+    needs: route
+    runs-on: ${{ needs.route.outputs.selected_runner }}
+
+  release:
+    if: always()
+    needs: [route]
+    permissions: { contents: read, id-token: write }
+    uses: n0safe-labs/.github/.github/workflows/ci-router-release.yml@<sha>
+    with: { lease_id: '${{ needs.route.outputs.lease_id }}' }
+    secrets:
+      CI_ROUTER_CF_ACCESS_CLIENT_ID: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_ID }}
+      CI_ROUTER_CF_ACCESS_CLIENT_SECRET: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_SECRET }}
+```
+
+The release job is idempotent and runs `if: always()` so failures and cancellations free the slot; the
+router also expires abandoned leases and can release from a signed `workflow_run` webhook.
+
 ## Pipelines per stack
 
 Each of these is a repository's whole `.github/workflows/ci.yml`, not a recommendation of a directory layout.

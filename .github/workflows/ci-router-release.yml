@@ -1,0 +1,89 @@
+# Release the capacity reserved by ci-router-select for the same workflow run.
+# Callers invoke this in a final `if: always()` job so cancellation and failure
+# also free the reservation. Releasing is idempotent and authenticated by OIDC.
+name: ci-router-release
+
+on:
+  workflow_call:
+    inputs:
+      lease_id:
+        description: Reservation identifier returned by ci-router-select.
+        type: string
+        required: false
+        default: ''
+    secrets:
+      CI_ROUTER_CF_ACCESS_CLIENT_ID:
+        required: false
+      CI_ROUTER_CF_ACCESS_CLIENT_SECRET:
+        required: false
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  release:
+    name: Runner / Release organization reservation
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    continue-on-error: true
+    steps:
+      - name: Router / Release reservation for this workflow attempt
+        shell: bash
+        env:
+          LEASE_ID: ${{ inputs.lease_id }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CI_ROUTER_CF_ACCESS_CLIENT_SECRET }}
+        run: |
+          set -Eeuo pipefail
+          set +x
+
+          if [[ -z "${CF_ACCESS_CLIENT_ID:-}" || -z "${CF_ACCESS_CLIENT_SECRET:-}" ]]; then
+            echo "::warning title=Runner release skipped::Missing organization-level Cloudflare Access secrets."
+            exit 0
+          fi
+          if [[ -z "${ACTIONS_ID_TOKEN_REQUEST_URL:-}" || -z "${ACTIONS_ID_TOKEN_REQUEST_TOKEN:-}" ]]; then
+            echo "::warning title=Runner release skipped::GitHub OIDC request context is unavailable."
+            exit 0
+          fi
+
+          audience='urn:n0safe:ci-router'
+          encoded_audience="$(jq -rn --arg value "$audience" '$value | @uri')"
+          separator='?'
+          [[ "$ACTIONS_ID_TOKEN_REQUEST_URL" == *'?'* ]] && separator='&'
+          oidc_url="${ACTIONS_ID_TOKEN_REQUEST_URL}${separator}audience=${encoded_audience}"
+
+          if ! oidc_response="$(curl --fail --silent --show-error --connect-timeout 5 --max-time 12 \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "$oidc_url")"; then
+            echo "::warning title=Runner release skipped::GitHub OIDC token request failed."
+            exit 0
+          fi
+          oidc_token="$(jq -er '.value | select(type == "string" and length > 0)' <<< "$oidc_response")"
+
+          if [[ -n "${LEASE_ID}" ]]; then
+            request_body="$(jq -cn --arg lease_id "$LEASE_ID" '{lease_id: $lease_id, event: "workflow_finished"}')"
+          else
+            request_body='{"event":"workflow_finished"}'
+          fi
+
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          if ! http_status="$(curl --silent --show-error --connect-timeout 5 --max-time 15 \
+            --output "$response_file" \
+            --write-out '%{http_code}' \
+            -X POST 'https://ci-router.sebille.dev/v1/release' \
+            -H "CF-Access-Client-Id: ${CF_ACCESS_CLIENT_ID}" \
+            -H "CF-Access-Client-Secret: ${CF_ACCESS_CLIENT_SECRET}" \
+            -H "Authorization: Bearer ${oidc_token}" \
+            -H 'Content-Type: application/json' \
+            --data "$request_body")"; then
+            echo "::warning title=Runner release skipped::Could not reach ci-router.sebille.dev."
+            exit 0
+          fi
+          if [[ "$http_status" != "200" ]]; then
+            detail="$(jq -r '.error // "router error"' "$response_file" 2>/dev/null || true)"
+            echo "::warning title=Runner release skipped::CI Router returned HTTP ${http_status}: ${detail}"
+            exit 0
+          fi
+          echo "Reservation release processed: $(jq -c . "$response_file")"
